@@ -1,0 +1,756 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create project files
+        run: |
+          cat > settings.gradle <<'EOF_0'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SignalScan"
+          include ':app'
+          EOF_0
+          cat > build.gradle <<'EOF_1'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          EOF_1
+          cat > gradle.properties <<'EOF_2'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          kotlin.code.style=official
+          EOF_2
+          mkdir -p app
+          cat > app/build.gradle <<'EOF_3'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'app.signalscan'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'app.signalscan'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+          EOF_3
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <application
+                  android:allowBackup="false"
+                  android:label="Signal Scan"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".CaptureService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+              </application>
+          </manifest>
+          EOF_4
+          mkdir -p app/src/main/java/app/signalscan
+          cat > app/src/main/java/app/signalscan/MainActivity.kt <<'EOF_5'
+          package app.signalscan
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+              private val reqCapture = 41
+              private lateinit var status: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val d = resources.displayMetrics.density
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding((18 * d).toInt(), (34 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
+                  }
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(Color.parseColor("#0B1325"))
+                      addView(root)
+                  }
+                  fun label(t: String, size: Float, color: String, bold: Boolean = false) = TextView(this).apply {
+                      text = t
+                      textSize = size
+                      setTextColor(Color.parseColor(color))
+                      if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                      setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
+                  }
+                  fun button(t: String, bg: String, fg: String, click: () -> Unit) = Button(this).apply {
+                      text = t
+                      textSize = 16f
+                      setTextColor(Color.parseColor(fg))
+                      setBackgroundColor(Color.parseColor(bg))
+                      setOnClickListener { click() }
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, (54 * d).toInt()
+                      ).apply { topMargin = (10 * d).toInt() }
+                  }
+
+                  root.addView(label("Signal Scan", 28f, "#5CA7A7", true))
+                  root.addView(label("Анализ свечей 1 мин в реальном времени: ВВЕРХ / ВНИЗ", 14f, "#8A9BAE"))
+                  status = label("", 14f, "#E6F0F9")
+                  root.addView(status)
+                  root.addView(button("1. Разрешить окно поверх приложений", "#20314B", "#E6F0F9") {
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                  })
+                  root.addView(button("2. ЗАПУСТИТЬ АНАЛИЗ", "#5CA7A7", "#071018") { startCapture() })
+                  root.addView(button("Остановить", "#3D2B1D", "#E6F0F9") {
+                      stopService(Intent(this, CaptureService::class.java))
+                      Toast.makeText(this, "Остановлено", Toast.LENGTH_SHORT).show()
+                  })
+                  root.addView(
+                      label(
+                          "\nКак пользоваться:\n" +
+                              "1) Нажмите «Запустить анализ» и разрешите запись экрана («Весь экран»).\n" +
+                              "2) Откройте Pocket Option, поставьте график 1 мин.\n" +
+                              "3) Слева появятся кнопки: ▢ выделить область графика (только свечи, без шкалы цены справа), ■ стоп.\n" +
+                              "4) Сверху панель: ▲ ВВЕРХ / ▼ ВНИЗ / ● ЖДИ и секунды до новой свечи.\n\n" +
+                              "Если панель пишет «ЧЁРНЫЙ КАДР» — приложение блокирует запись экрана, откройте график в браузере.",
+                          14f, "#B9C7D7"
+                      )
+                  )
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+                  }
+                  setContentView(scroll)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  val ok = Settings.canDrawOverlays(this)
+                  status.text = if (ok) "Окно поверх приложений: ✓ разрешено" else "Окно поверх приложений: ✗ нажмите кнопку 1"
+              }
+
+              private fun startCapture() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      Toast.makeText(this, "Сначала шаг 1: разрешите окно поверх приложений", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == reqCapture && resultCode == RESULT_OK && data != null) {
+                      val i = Intent(this, CaptureService::class.java)
+                          .putExtra("code", resultCode)
+                          .putExtra("data", data)
+                      startForegroundService(i)
+                      moveTaskToBack(true)
+                  } else if (requestCode == reqCapture) {
+                      Toast.makeText(this, "Запись экрана не разрешена", Toast.LENGTH_LONG).show()
+                  }
+              }
+          }
+          EOF_5
+          mkdir -p app/src/main/java/app/signalscan
+          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_6'
+          package app.signalscan
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.SharedPreferences
+          import android.content.pm.ServiceInfo
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.AudioManager
+          import android.media.ImageReader
+          import android.media.ToneGenerator
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.Build
+          import android.os.Handler
+          import android.os.HandlerThread
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.SystemClock
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+          import android.util.DisplayMetrics
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import kotlin.math.max
+          import kotlin.math.min
+          import kotlin.math.roundToInt
+
+          class Cd(val up: Boolean, val closeY: Int)
+
+          class FrameView(ctx: Context, private val prefs: SharedPreferences, private val onDone: () -> Unit) : View(ctx) {
+              @Volatile var selecting = false
+              private var x0 = 0f
+              private var y0 = 0f
+              private var x1 = 0f
+              private var y1 = 0f
+              private var dragging = false
+              private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 3f
+                  color = Color.parseColor("#00E5FF")
+              }
+              private val dim = Paint().apply { color = Color.parseColor("#88000000") }
+              private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.WHITE
+                  textSize = 40f
+                  textAlign = Paint.Align.CENTER
+              }
+
+              override fun onDraw(c: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (selecting) {
+                      c.drawRect(0f, 0f, w, h, dim)
+                      c.drawText("Проведите пальцем по ГРАФИКУ", w / 2, h * 0.10f, txt)
+                      c.drawText("(только свечи, без шкалы цены справа)", w / 2, h * 0.10f + 52f, txt)
+                      if (dragging) c.drawRect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), line)
+                  } else {
+                      val l = prefs.getFloat("l", 0.02f) * w
+                      val t = prefs.getFloat("t", 0.14f) * h
+                      val r = prefs.getFloat("r", 0.86f) * w
+                      val b = prefs.getFloat("b", 0.62f) * h
+                      c.drawRect(l - 6, t - 6, r + 6, b + 6, line)
+                  }
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  if (!selecting) return false
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          x0 = e.x; y0 = e.y; x1 = e.x; y1 = e.y; dragging = true
+                      }
+                      MotionEvent.ACTION_MOVE -> {
+                          x1 = e.x; y1 = e.y
+                      }
+                      MotionEvent.ACTION_UP -> {
+                          x1 = e.x; y1 = e.y; dragging = false
+                          val w = width.toFloat()
+                          val h = height.toFloat()
+                          val l = min(x0, x1)
+                          val r = max(x0, x1)
+                          val t = min(y0, y1)
+                          val b = max(y0, y1)
+                          if (r - l > 100f && b - t > 100f) {
+                              prefs.edit()
+                                  .putFloat("l", l / w).putFloat("t", t / h)
+                                  .putFloat("r", r / w).putFloat("b", b / h)
+                                  .apply()
+                          }
+                          selecting = false
+                          onDone()
+                      }
+                      MotionEvent.ACTION_CANCEL -> {
+                          dragging = false; selecting = false; onDone()
+                      }
+                  }
+                  invalidate()
+                  return true
+              }
+          }
+
+          class CaptureService : Service() {
+              private val ui = Handler(Looper.getMainLooper())
+              private var bgThread: HandlerThread? = null
+              private var bg: Handler? = null
+              private var projection: MediaProjection? = null
+              private var vd: VirtualDisplay? = null
+              private var reader: ImageReader? = null
+              private var wm: WindowManager? = null
+              private lateinit var prefs: SharedPreferences
+              private var panel: LinearLayout? = null
+              private var sigText: TextView? = null
+              private var infoText: TextView? = null
+              private var frame: FrameView? = null
+              private var frameLp: WindowManager.LayoutParams? = null
+              private var tools: LinearLayout? = null
+              private var tone: ToneGenerator? = null
+              private var lastRun = 0L
+              private var lastSig = "WAIT"
+              private var pendSig = "WAIT"
+              private var pendCnt = 0
+              @Volatile private var lastInfo = "запуск…"
+              private var running = false
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  val code = intent?.getIntExtra("code", 0) ?: 0
+                  val data: Intent? = intent?.getParcelableExtra("data")
+                  if (data == null || running) {
+                      if (!running) stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  running = true
+                  startAsForeground()
+                  try {
+                      prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+                      wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                      try { tone = ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: Exception) { }
+                      buildOverlays()
+                      startCapture(code, data)
+                      ui.post(tick)
+                  } catch (e: Exception) {
+                      stopSelf()
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun startAsForeground() {
+                  val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  nm.createNotificationChannel(NotificationChannel("scan", "Анализ экрана", NotificationManager.IMPORTANCE_LOW))
+                  val n = Notification.Builder(this, "scan")
+                      .setContentTitle("Signal Scan работает")
+                      .setContentText("Анализ свечей 1 мин. Остановить: кнопка ■ слева или в приложении")
+                      .setSmallIcon(android.R.drawable.ic_menu_view)
+                      .setOngoing(true)
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  } else {
+                      startForeground(1, n)
+                  }
+              }
+
+              private fun startCapture(code: Int, data: Intent) {
+                  val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  val p = mpm.getMediaProjection(code, data)
+                  projection = p
+                  p.registerCallback(object : MediaProjection.Callback() {
+                      override fun onStop() {
+                          ui.post { stopSelf() }
+                      }
+                  }, ui)
+                  val dm = DisplayMetrics()
+                  wm!!.defaultDisplay.getRealMetrics(dm)
+                  val scale = min(1f, 720f / dm.widthPixels)
+                  val w = max(64, (dm.widthPixels * scale).toInt())
+                  val h = max(64, (dm.heightPixels * scale).toInt())
+                  val t = HandlerThread("scan")
+                  t.start()
+                  bgThread = t
+                  bg = Handler(t.looper)
+                  val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+                  reader = r
+                  vd = p.createVirtualDisplay(
+                      "scan", w, h, dm.densityDpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, null
+                  )
+                  r.setOnImageAvailableListener({ rd -> onFrame(rd) }, bg)
+              }
+
+              // ---------- Overlays ----------
+              private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
+              private fun buildOverlays() {
+                  val d = resources.displayMetrics.density
+                  val dm = DisplayMetrics()
+                  wm!!.defaultDisplay.getRealMetrics(dm)
+
+                  // 1) рамка области анализа (на весь экран, не перехватывает касания)
+                  val fv = FrameView(this, prefs) { setFrameTouchable(false) }
+                  val flp = WindowManager.LayoutParams(
+                      dm.widthPixels, dm.heightPixels, overlayType(),
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  flp.gravity = Gravity.TOP or Gravity.START
+                  flp.x = 0
+                  flp.y = 0
+                  flp.alpha = 0.79f
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      flp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                  }
+                  wm!!.addView(fv, flp)
+                  frame = fv
+                  frameLp = flp
+
+                  // 2) панель сигнала сверху
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.gravity = Gravity.CENTER
+                  box.setPadding((16 * d).toInt(), (6 * d).toInt(), (16 * d).toInt(), (6 * d).toInt())
+                  val bgd = GradientDrawable()
+                  bgd.cornerRadius = 14 * d
+                  bgd.setColor(Color.parseColor("#CC1A2940"))
+                  box.background = bgd
+                  val st = TextView(this)
+                  st.text = "● ЖДИ"
+                  st.textSize = 24f
+                  st.setTextColor(Color.WHITE)
+                  st.typeface = Typeface.DEFAULT_BOLD
+                  st.gravity = Gravity.CENTER
+                  val it = TextView(this)
+                  it.text = lastInfo
+                  it.textSize = 11f
+                  it.setTextColor(Color.parseColor("#C8D4E3"))
+                  it.gravity = Gravity.CENTER
+                  box.addView(st)
+                  box.addView(it)
+                  val plp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  plp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                  plp.y = (28 * d).toInt()
+                  plp.alpha = 0.79f
+                  wm!!.addView(box, plp)
+                  panel = box
+                  sigText = st
+                  infoText = it
+
+                  // 3) кнопки слева: ▢ выбрать область, ■ стоп
+                  val bar = LinearLayout(this)
+                  bar.orientation = LinearLayout.VERTICAL
+                  bar.addView(chip("▢", d) { startSelect() })
+                  bar.addView(chip("■", d) { stopSelf() })
+                  val tlp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  tlp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                  tools = bar
+                  wm!!.addView(bar, tlp)
+              }
+
+              private fun chip(label: String, d: Float, click: () -> Unit): TextView {
+                  val tv = TextView(this)
+                  tv.text = label
+                  tv.textSize = 20f
+                  tv.setTextColor(Color.WHITE)
+                  tv.gravity = Gravity.CENTER
+                  val g = GradientDrawable()
+                  g.shape = GradientDrawable.OVAL
+                  g.setColor(Color.parseColor("#B3333F55"))
+                  tv.background = g
+                  val lp = LinearLayout.LayoutParams((46 * d).toInt(), (46 * d).toInt())
+                  lp.bottomMargin = (8 * d).toInt()
+                  tv.layoutParams = lp
+                  tv.setOnClickListener { click() }
+                  return tv
+              }
+
+              private fun setFrameTouchable(on: Boolean) {
+                  val lp = frameLp ?: return
+                  lp.flags = if (on) {
+                      lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                  } else {
+                      lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  }
+                  try { wm?.updateViewLayout(frame, lp) } catch (e: Exception) { }
+                  frame?.invalidate()
+              }
+
+              private fun startSelect() {
+                  frame?.selecting = true
+                  setFrameTouchable(true)
+              }
+
+              private val tick = object : Runnable {
+                  override fun run() {
+                      val left = 60 - ((System.currentTimeMillis() / 1000) % 60).toInt()
+                      infoText?.text = lastInfo + " · " + left + "с"
+                      ui.postDelayed(this, 1000)
+                  }
+              }
+
+              private fun applySignal(sig: String, info: String) {
+                  lastInfo = info
+                  val label: String
+                  val color: String
+                  when (sig) {
+                      "CALL" -> { label = "▲ ВВЕРХ"; color = "#EE1E88E5" }
+                      "PUT" -> { label = "▼ ВНИЗ"; color = "#EEFB8C00" }
+                      else -> { label = "● ЖДИ"; color = "#CC1A2940" }
+                  }
+                  sigText?.text = label
+                  (panel?.background as? GradientDrawable)?.setColor(Color.parseColor(color))
+                  if (sig != "WAIT" && sig != lastSig) alert(sig)
+                  lastSig = sig
+              }
+
+              private fun alert(sig: String) {
+                  try { tone?.startTone(if (sig == "CALL") ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_BEEP2, 160) } catch (e: Exception) { }
+                  try {
+                      val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                      v.vibrate(VibrationEffect.createOneShot(140, VibrationEffect.DEFAULT_AMPLITUDE))
+                  } catch (e: Exception) { }
+              }
+
+              // ---------- Analysis ----------
+              private fun onFrame(rd: ImageReader) {
+                  val img = try { rd.acquireLatestImage() } catch (e: Exception) { null } ?: return
+                  try {
+                      val now = SystemClock.elapsedRealtime()
+                      if (now - lastRun < 600 || frame?.selecting == true) return
+                      lastRun = now
+                      val p = img.planes[0]
+                      analyze(p.buffer, p.rowStride, img.width, img.height)
+                  } catch (e: Exception) {
+                  } finally {
+                      img.close()
+                  }
+              }
+
+              private fun post(sig: String, info: String) {
+                  ui.post { applySignal(sig, info) }
+              }
+
+              private fun cls(r: Int, g: Int, b: Int): Int {
+                  val mx = max(r, max(g, b))
+                  val mn = min(r, min(g, b))
+                  val d = mx - mn
+                  if (mx == 0 || d == 0) return 0
+                  val v = mx / 255f
+                  val s = d.toFloat() / mx
+                  if (v < 0.25f || s < 0.28f) return 0
+                  var h = when (mx) {
+                      r -> 60f * (((g - b).toFloat() / d) % 6f)
+                      g -> 60f * ((b - r).toFloat() / d + 2f)
+                      else -> 60f * ((r - g).toFloat() / d + 4f)
+                  }
+                  if (h < 0f) h += 360f
+                  if (s > 0.35f && v > 0.28f && (h < 25f || h > 335f)) return 1
+                  if (h > 65f && h < 175f) return 2
+                  return 0
+              }
+
+              private fun rsi(a: List<Double>, p: Int = 14): Double {
+                  if (a.size < p + 1) return 50.0
+                  var gain = 0.0
+                  var loss = 0.0
+                  for (i in a.size - p until a.size) {
+                      val d = a[i] - a[i - 1]
+                      if (d > 0) gain += d else loss -= d
+                  }
+                  if (loss == 0.0) return if (gain > 0) 100.0 else 50.0
+                  return 100.0 - 100.0 / (1.0 + gain / loss)
+              }
+
+              private fun ema(a: List<Double>, p: Int): Double {
+                  if (a.isEmpty()) return 0.0
+                  var e = a[0]
+                  val k = 2.0 / (p + 1)
+                  for (i in 1 until a.size) e = k * a[i] + (1 - k) * e
+                  return e
+              }
+
+              private fun analyze(buf: java.nio.ByteBuffer, stride: Int, iw: Int, ih: Int) {
+                  val x0 = max(0, (prefs.getFloat("l", 0.02f) * iw).toInt())
+                  val x1 = min(iw, (prefs.getFloat("r", 0.86f) * iw).toInt())
+                  val y0 = max(0, (prefs.getFloat("t", 0.14f) * ih).toInt())
+                  val y1 = min(ih, (prefs.getFloat("b", 0.62f) * ih).toInt())
+                  val w = x1 - x0
+                  val h = y1 - y0
+                  if (w < 40 || h < 40) {
+                      post("WAIT", "область слишком мала: нажмите ▢")
+                      return
+                  }
+                  fun ch(i: Int) = buf.get(i).toInt() and 255
+                  fun px(x: Int, y: Int): Int {
+                      val i = y * stride + x * 4
+                      return cls(ch(i), ch(i + 1), ch(i + 2))
+                  }
+
+                  // чёрный кадр = приложение запретило запись экрана
+                  var bright = 0
+                  var yy = y0
+                  while (yy < y1) {
+                      var xx = x0
+                      while (xx < x1) {
+                          val i = yy * stride + xx * 4
+                          if (max(ch(i), max(ch(i + 1), ch(i + 2))) > 20) bright++
+                          xx += 7
+                      }
+                      yy += 7
+                  }
+                  if (bright == 0) {
+                      post("WAIT", "ЧЁРНЫЙ КАДР: приложение блокирует запись")
+                      return
+                  }
+
+                  // колонки: 0 нет, 1 красная, 2 зелёная
+                  val col = IntArray(w)
+                  for (xi in 0 until w) {
+                      var red = 0
+                      var green = 0
+                      for (y in y0 until y1) {
+                          when (px(x0 + xi, y)) {
+                              1 -> red++
+                              2 -> green++
+                          }
+                      }
+                      col[xi] = if (red + green >= 2) (if (green >= red) 2 else 1) else 0
+                  }
+
+                  // свечи = группы соседних колонок одного цвета
+                  val candles = ArrayList<Cd>()
+                  val maxW = max(40, w / 8)
+                  var xi = 0
+                  while (xi < w) {
+                      if (col[xi] == 0) { xi++; continue }
+                      val c = col[xi]
+                      var e = xi
+                      while (e + 1 < w && col[e + 1] == c) e++
+                      val gw = e - xi + 1
+                      if (gw <= maxW) {
+                          val rows = IntArray(h)
+                          var mxRow = 0
+                          for (ry in 0 until h) {
+                              var n = 0
+                              for (gx in xi..e) if (px(x0 + gx, y0 + ry) == c) n++
+                              rows[ry] = n
+                              if (n > mxRow) mxRow = n
+                          }
+                          if (mxRow >= 1) {
+                              val thr = if (gw < 3) 1 else min(mxRow, max(2, mxRow / 2))
+                              var top = -1
+                              var bot = -1
+                              for (ry in 0 until h) if (rows[ry] >= thr) { if (top < 0) top = ry; bot = ry }
+                              if (top >= 0) {
+                                  val up = c == 2
+                                  candles.add(Cd(up, if (up) top else bot))
+                              }
+                          }
+                      }
+                      xi = e + 1
+                  }
+                  val list = if (candles.size > 70) candles.subList(candles.size - 70, candles.size) else candles
+                  if (list.size < 8) {
+                      post("WAIT", "свечей " + list.size + " (нужно 8+): нажмите ▢ и выделите график")
+                      return
+                  }
+
+                  val prices = list.map { (h - it.closeY).toDouble() }
+                  val r = rsi(prices)
+                  val macd = ema(prices, 5) - ema(prices, 12)
+                  val last = list.last()
+                  val up5 = list.takeLast(5).fold(0) { s, c -> s + if (c.up) 1 else -1 }
+                  var streak = 1
+                  var si = list.size - 2
+                  while (si >= 0 && list[si].up == last.up) { streak++; si-- }
+                  fun b(x: Boolean) = if (x) 1 else 0
+                  val call = b(r < 38) + b(macd > 0) + b(up5 > 1) + b(last.up)
+                  val put = b(r > 62) + b(macd < 0) + b(up5 < -1) + b(!last.up)
+                  val raw = if (call >= 3 && call > put) "CALL" else if (put >= 3 && put > call) "PUT" else "WAIT"
+
+                  // подтверждение: сигнал должен повториться в двух кадрах подряд
+                  if (raw == pendSig) pendCnt++ else { pendSig = raw; pendCnt = 1 }
+                  val sig = if (pendCnt >= 2) raw else lastSig
+                  val info = "RSI " + r.roundToInt() + " · " + call + ":" + put + " · " +
+                      (if (last.up) "▲" else "▼") + streak + " · св." + list.size
+                  post(sig, info)
+              }
+
+              override fun onDestroy() {
+                  running = false
+                  ui.removeCallbacksAndMessages(null)
+                  try { reader?.setOnImageAvailableListener(null, null) } catch (e: Exception) { }
+                  try { vd?.release() } catch (e: Exception) { }
+                  try { reader?.close() } catch (e: Exception) { }
+                  try { projection?.stop() } catch (e: Exception) { }
+                  bgThread?.quitSafely()
+                  try { frame?.let { wm?.removeView(it) } } catch (e: Exception) { }
+                  try { panel?.let { wm?.removeView(it) } } catch (e: Exception) { }
+                  try { tools?.let { wm?.removeView(it) } } catch (e: Exception) { }
+                  try { tone?.release() } catch (e: Exception) { }
+                  super.onDestroy()
+              }
+          }
+          EOF_6
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk SignalScan.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Signal Scan ${{ github.run_number }}
+          files: SignalScan.apk
