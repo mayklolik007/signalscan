@@ -63,8 +63,8 @@ jobs:
                   applicationId 'app.signalscan'
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName '1.1'
+                  versionCode 3
+                  versionName '1.2'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -117,6 +117,7 @@ jobs:
           import android.os.Bundle
           import android.provider.Settings
           import android.widget.Button
+          import android.widget.CheckBox
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.SeekBar
@@ -175,8 +176,8 @@ jobs:
                       root.addView(sb)
                   }
 
-                  root.addView(label("Signal Scan 1.1", 28f, "#5CA7A7", true))
-                  root.addView(label("Свечи 1 мин: уровни слева, тени, сигнал за N секунд до конца свечи, журнал плюсов и минусов", 14f, "#8A9BAE"))
+                  root.addView(label("Signal Scan 1.2", 28f, "#5CA7A7", true))
+                  root.addView(label("Свечи 1 мин: вершины и впадины, наклонные линии и каналы, тени, сигнал за N секунд до конца свечи, журнал", 14f, "#8A9BAE"))
                   status = label("", 14f, "#E6F0F9")
                   root.addView(status)
                   root.addView(button("1. Разрешить окно поверх приложений", "#20314B", "#E6F0F9") {
@@ -189,8 +190,14 @@ jobs:
                   })
 
                   root.addView(label("\nНастройки", 18f, "#5CA7A7", true))
-                  seek("Минимум баллов для сигнала (меньше = чаще сигналы)", "thr", 3, 7, 4)
+                  seek("Минимум баллов для сигнала (меньше = чаще сигналы)", "thr", 3, 7, 5)
                   seek("Сигнал за сколько секунд до конца свечи", "lock", 5, 20, 10)
+                  val drawBox = CheckBox(this)
+                  drawBox.text = "Рисовать найденные уровни и линии на графике"
+                  drawBox.setTextColor(Color.parseColor("#E6F0F9"))
+                  drawBox.isChecked = prefs.getBoolean("draw", true)
+                  drawBox.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("draw", on).apply() }
+                  root.addView(drawBox)
 
                   root.addView(label("\nЖурнал", 18f, "#5CA7A7", true))
                   stats = label("", 14f, "#E6F0F9")
@@ -328,11 +335,414 @@ jobs:
                   return s
               }
 
-              const val HEADER = "время;сигнал;rsi;баллы_вверх;баллы_вниз;опора;сопротивление;нижняя_тень;верхняя_тень;итог"
+              const val HEADER = "время;сигнал;rsi;баллы_вверх;баллы_вниз;опора;сопротивление;нижняя_тень;верхняя_тень;линия;двойная;импульс;итог"
           }
           EOF_6
           mkdir -p app/src/main/java/app/signalscan
-          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_7'
+          cat > app/src/main/java/app/signalscan/Analyzer.kt <<'EOF_7'
+          package app.signalscan
+
+          import kotlin.math.abs
+          import kotlin.math.max
+          import kotlin.math.min
+          import kotlin.math.roundToInt
+
+          class Cd(val up: Boolean, val hi: Int, val lo: Int, val bt: Int, val bb: Int, val x: Int) {
+              val closeY: Int get() = if (up) bt else bb
+          }
+
+          class Swing(val idx: Int, val x: Int, val y: Int, val high: Boolean)
+
+          class Line(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val touches: Int, val support: Boolean) {
+              fun yAt(x: Int): Double =
+                  if (x2 == x1) y1.toDouble() else y1 + (y2 - y1).toDouble() * (x - x1) / (x2 - x1)
+          }
+
+          class Result(
+              val ok: Boolean,
+              val msg: String,
+              val n: Int,
+              val sig: String,
+              val call: Int,
+              val put: Int,
+              val info: String,
+              val feat: String,
+              val candles: List<Cd>,
+              val levels: List<IntArray>,
+              val lines: List<Line>,
+              val swings: List<Swing>
+          )
+
+          private class Ev(val pts: Int, val label: String)
+
+          object Analyzer {
+
+              // 0 нет, 1 красная, 2 зелёная, +4 яркий цвет
+              fun cls(r: Int, g: Int, b: Int): Int {
+                  val mx = max(r, max(g, b))
+                  val mn = min(r, min(g, b))
+                  val d = mx - mn
+                  if (mx < 64 || d == 0) return 0
+                  val v = mx / 255f
+                  val s = d.toFloat() / mx
+                  if (v < 0.25f || s < 0.28f) return 0
+                  var h = when (mx) {
+                      r -> 60f * (((g - b).toFloat() / d) % 6f)
+                      g -> 60f * ((b - r).toFloat() / d + 2f)
+                      else -> 60f * ((r - g).toFloat() / d + 4f)
+                  }
+                  if (h < 0f) h += 360f
+                  val st = if (v > 0.55f && s > 0.5f) 4 else 0
+                  if (s > 0.35f && v > 0.28f && (h < 25f || h > 335f)) return 1 + st
+                  if (h > 65f && h < 175f) return 2 + st
+                  return 0
+              }
+
+              fun rsi(a: List<Double>, p: Int = 14): Double {
+                  if (a.size < p + 1) return 50.0
+                  var gain = 0.0
+                  var loss = 0.0
+                  for (i in a.size - p until a.size) {
+                      val d = a[i] - a[i - 1]
+                      if (d > 0) gain += d else loss -= d
+                  }
+                  if (loss == 0.0) return if (gain > 0) 100.0 else 50.0
+                  return 100.0 - 100.0 / (1.0 + gain / loss)
+              }
+
+              fun ema(a: List<Double>, p: Int): Double {
+                  if (a.isEmpty()) return 0.0
+                  var e = a[0]
+                  val k = 2.0 / (p + 1)
+                  for (i in 1 until a.size) e = k * a[i] + (1 - k) * e
+                  return e
+              }
+
+              private class Bd(var c: Int, var y0: Int, var y1: Int, var last: Int, var cx: Double) {
+                  var sx = cx
+                  var n = 1
+              }
+
+              // свечи: сначала тела по ярким цветам, потом тени по обычным
+              fun detect(cm: ByteArray, w: Int, h: Int, minBody: Int): ArrayList<Cd> {
+                  val all = ArrayList<Bd>()
+                  val active = ArrayList<Bd>()
+                  for (y in 0 until h) {
+                      val base = y * w
+                      var x = 0
+                      while (x < w) {
+                          val v = cm[base + x].toInt()
+                          val sc = if ((v and 4) != 0) (v and 3) else 0
+                          if (sc == 0) { x++; continue }
+                          var e = x
+                          while (e + 1 < w) {
+                              val v2 = cm[base + e + 1].toInt()
+                              val s2 = if ((v2 and 4) != 0) (v2 and 3) else 0
+                              if (s2 == sc) e++ else break
+                          }
+                          val len = e - x + 1
+                          if (len in minBody..60) {
+                              val cx = (x + e) / 2.0
+                              var hit: Bd? = null
+                              for (b in active) {
+                                  if (b.c == sc && abs(b.cx - cx) <= 3.0 && y - b.last <= 3) { hit = b; break }
+                              }
+                              if (hit == null) {
+                                  val nb = Bd(sc, y, y, y, cx)
+                                  active.add(nb)
+                                  all.add(nb)
+                              } else {
+                                  hit.y1 = y
+                                  hit.last = y
+                                  hit.sx += cx
+                                  hit.n++
+                                  hit.cx = hit.sx / hit.n
+                              }
+                          }
+                          x = e + 1
+                      }
+                      active.removeAll { y - it.last > 3 }
+                  }
+                  all.sortBy { it.cx }
+                  val merged = ArrayList<Bd>()
+                  for (b in all) {
+                      val m = if (merged.isEmpty()) null else merged[merged.size - 1]
+                      if (m != null && m.c == b.c && abs(m.cx - b.cx) <= 3.0) {
+                          m.y0 = min(m.y0, b.y0)
+                          m.y1 = max(m.y1, b.y1)
+                      } else {
+                          merged.add(b)
+                      }
+                  }
+                  val out = ArrayList<Cd>()
+                  for (b in merged) {
+                      val cx = Math.round(b.cx).toInt()
+                      val c = b.c
+                      fun has(y: Int): Boolean {
+                          if (y < 0 || y >= h) return false
+                          for (k in -1..1) {
+                              val xx = cx + k
+                              if (xx in 0 until w && (cm[y * w + xx].toInt() and 3) == c) return true
+                          }
+                          return false
+                      }
+                      var hi = b.y0
+                      while (hi - 1 >= 0 && (has(hi - 1) || has(hi - 2) || has(hi - 3))) hi--
+                      var lo = b.y1
+                      while (lo + 1 < h && (has(lo + 1) || has(lo + 2) || has(lo + 3))) lo++
+                      out.add(Cd(c == 2, hi, lo, b.y0, b.y1, cx))
+                  }
+                  return out
+              }
+
+              // выраженные вершины и впадины: окно k свечей с каждой стороны + заметность над соседями
+              private fun swings(list: List<Cd>, k: Int, prom: Int): List<Swing> {
+                  val n = list.size
+                  val raw = ArrayList<Swing>()
+                  for (i in k..(n - 1 - k)) {
+                      val c = list[i]
+                      var isH = true
+                      var isL = true
+                      var sumH = 0
+                      var sumL = 0
+                      var cnt = 0
+                      for (j in (i - k)..(i + k)) {
+                          if (j == i) continue
+                          if (list[j].hi < c.hi) isH = false
+                          if (list[j].lo > c.lo) isL = false
+                          sumH += list[j].hi
+                          sumL += list[j].lo
+                          cnt++
+                      }
+                      if (isH && (sumH / cnt - c.hi) >= prom) raw.add(Swing(i, c.x, c.hi, true))
+                      if (isL && (c.lo - sumL / cnt) >= prom) raw.add(Swing(i, c.x, c.lo, false))
+                  }
+                  // близкие вершины одного типа (плато) объединяем в более экстремальную
+                  val out = ArrayList<Swing>()
+                  for (s in raw) {
+                      var idx = -1
+                      for (q in out.indices.reversed()) {
+                          if (out[q].high == s.high) { idx = q; break }
+                      }
+                      if (idx >= 0 && s.idx - out[idx].idx <= 2) {
+                          val better = if (s.high) s.y < out[idx].y else s.y > out[idx].y
+                          if (better) out[idx] = s
+                      } else {
+                          out.add(s)
+                      }
+                  }
+                  return out
+              }
+
+              // наклонная линия по двум соседним вершинам/впадинам, без пробоев свечами между ними
+              private fun buildLine(sw: List<Swing>, list: List<Cd>, support: Boolean, tol: Int, med: Int, dx: Int): Line? {
+                  val pts = sw.filter { it.idx >= list.size - 50 }.takeLast(6)
+                  var best: Line? = null
+                  var bestScore = -1
+                  for (ia in pts.indices) {
+                      for (ib in (ia + 1) until pts.size) {
+                          val a = pts[ia]
+                          val b = pts[ib]
+                          if (b.idx - a.idx < 4 || b.x == a.x) continue
+                          val slope = (b.y - a.y).toDouble() / (b.x - a.x)
+                          if (abs(slope * dx) > med * 0.6) continue
+                          var ok = true
+                          for (j in a.idx..(list.size - 3)) {
+                              val c = list[j]
+                              val yl = a.y + slope * (c.x - a.x)
+                              if (support) { if (c.lo - yl > tol) ok = false } else { if (yl - c.hi > tol) ok = false }
+                              if (!ok) break
+                          }
+                          if (!ok) continue
+                          var touches = 0
+                          for (p in pts) {
+                              if (p.idx >= a.idx && abs(p.y - (a.y + slope * (p.x - a.x))) <= tol) touches++
+                          }
+                          val score = touches * 100 + b.idx
+                          if (score > bestScore) {
+                              bestScore = score
+                              best = Line(a.x, a.y, b.x, b.y, touches, support)
+                          }
+                      }
+                  }
+                  return best
+              }
+
+              fun analyze(cm: ByteArray, w: Int, h: Int, thr: Int): Result {
+                  var found = detect(cm, w, h, 5)
+                  if (found.size < 8) found = detect(cm, w, h, 3)
+                  val list: List<Cd> = if (found.size > 70) found.subList(found.size - 70, found.size) else found
+                  val n = list.size
+                  if (n < 8) {
+                      return Result(false, "свечей " + n + " (нужно 8+): нажмите ▢ и выделите график", n, "WAIT", 0, 0, "", "",
+                          list, emptyList(), emptyList(), emptyList())
+                  }
+                  val last = list[n - 1]
+                  val prev = list[n - 2]
+                  val med = max(8, list.map { it.lo - it.hi }.sorted()[n / 2])
+                  val tol = max(5, (med * 0.25f).toInt())
+                  val minW = max(4, (med * 0.2f).toInt())
+                  val prom = max(4, (med * 0.35f).toInt())
+                  val dxs = (1 until n).map { list[it].x - list[it - 1].x }.sorted()
+                  val dx = max(3, dxs[dxs.size / 2])
+
+                  val prices = list.map { (h - it.closeY).toDouble() }
+                  val r = rsi(prices)
+                  val macd = ema(prices, 5) - ema(prices, 12)
+                  val up5 = list.takeLast(5).fold(0) { s, c -> s + if (c.up) 1 else -1 }
+
+                  // 1) вершины и впадины (окно 3 свечи, при нехватке 2)
+                  var sw = swings(list, 3, prom)
+                  if (sw.count { it.high } < 2 || sw.count { !it.high } < 2) sw = swings(list, 2, prom)
+                  val swH = sw.filter { it.high }
+                  val swL = sw.filter { !it.high }
+
+                  // 2) горизонтальные уровни: кластеры вершин и впадин по цене
+                  val ys = sw.map { it.y }.sorted()
+                  val levels = ArrayList<IntArray>()
+                  var qi = 0
+                  while (qi < ys.size) {
+                      var qj = qi
+                      var sum = ys[qi]
+                      while (qj + 1 < ys.size && ys[qj + 1] - ys[qi] <= tol * 2) { qj++; sum += ys[qj] }
+                      levels.add(intArrayOf(sum / (qj - qi + 1), qj - qi + 1))
+                      qi = qj + 1
+                  }
+
+                  // 3) наклонные линии: опора по впадинам, сопротивление по вершинам
+                  val lines = ArrayList<Line>()
+                  buildLine(swL, list, true, tol, med, dx)?.let { lines.add(it) }
+                  buildLine(swH, list, false, tol, med, dx)?.let { lines.add(it) }
+                  val channel = lines.size == 2 &&
+                      abs((lines[0].y2 - lines[0].y1).toDouble() / max(1, lines[0].x2 - lines[0].x1) -
+                          (lines[1].y2 - lines[1].y1).toDouble() / max(1, lines[1].x2 - lines[1].x1)) * dx <= med * 0.15
+
+                  // 4) реакция последних свечей на уровни и линии
+                  val cands = arrayOf(last, prev)
+                  fun supBounce(yl: (Cd) -> Double): Boolean {
+                      if (last.closeY > yl(last) + tol) return false
+                      for (c in cands) if (c.lo >= yl(c) - tol && c.closeY <= yl(c) + tol * 0.5) return true
+                      return false
+                  }
+                  fun resReject(yl: (Cd) -> Double): Boolean {
+                      if (last.closeY < yl(last) - tol) return false
+                      for (c in cands) if (c.hi <= yl(c) + tol && c.closeY >= yl(c) - tol * 0.5) return true
+                      return false
+                  }
+                  fun brkUp(yl: (Cd) -> Double) = prev.closeY >= yl(prev) - tol && last.closeY < yl(last) - tol
+                  fun brkDn(yl: (Cd) -> Double) = prev.closeY <= yl(prev) + tol && last.closeY > yl(last) + tol
+
+                  val callEv = ArrayList<Ev>()
+                  val putEv = ArrayList<Ev>()
+                  var supCnt = 0
+                  var resCnt = 0
+                  for (lv in levels) {
+                      val yL = lv[0].toDouble()
+                      val f = { _: Cd -> yL }
+                      val s = min(3, lv[1])
+                      val bp = if (lv[1] >= 2) 2 else 1
+                      if (supBounce(f)) { callEv.add(Ev(s, "опора×" + lv[1])); supCnt = max(supCnt, lv[1]) }
+                      if (resReject(f)) { putEv.add(Ev(s, "сопрот.×" + lv[1])); resCnt = max(resCnt, lv[1]) }
+                      if (brkUp(f)) callEv.add(Ev(bp, "пробой↑"))
+                      if (brkDn(f)) putEv.add(Ev(bp, "пробой↓"))
+                  }
+                  var lineEv = 0
+                  for (ln in lines) {
+                      val f = { c: Cd -> ln.yAt(c.x) }
+                      val s = if (ln.touches >= 3) 3 else 2
+                      if (ln.support) {
+                          if (supBounce(f)) { callEv.add(Ev(s, "линия-опора")); lineEv = 1 }
+                          if (brkDn(f)) { putEv.add(Ev(2, "пролом линии↓")); if (lineEv == 0) lineEv = 2 }
+                      } else {
+                          if (resReject(f)) { putEv.add(Ev(s, "линия-сопр.")); lineEv = 1 }
+                          if (brkUp(f)) { callEv.add(Ev(2, "пробой линии↑")); if (lineEv == 0) lineEv = 2 }
+                      }
+                  }
+
+                  // 5) двойное дно (W) и двойная вершина (M)
+                  var dbl = 0
+                  var dblBull = 0
+                  var dblBear = 0
+                  fun pairOf(s: List<Swing>, high: Boolean): Double? {
+                      val t = s.takeLast(3)
+                      for (i in 0 until t.size - 1) {
+                          val a = t[i]
+                          val b = t[i + 1]
+                          if (b.idx < n - 30 || b.idx - a.idx < 4 || abs(a.y - b.y) > tol) continue
+                          var mid = if (high) 0 else Int.MAX_VALUE
+                          for (j in a.idx..b.idx) mid = if (high) max(mid, list[j].lo) else min(mid, list[j].hi)
+                          val level = (a.y + b.y) / 2
+                          val depth = if (high) mid - level else level - mid
+                          if (depth >= prom * 2) return level.toDouble()
+                      }
+                      return null
+                  }
+                  pairOf(swL, false)?.let { yL -> if (supBounce { _: Cd -> yL }) { dblBull = 1; dbl = 1 } }
+                  pairOf(swH, true)?.let { yL -> if (resReject { _: Cd -> yL }) { dblBear = 1; dbl = 2 } }
+
+                  // 6) свечной контекст: тени, доджи, импульс
+                  fun body(c: Cd) = c.bb - c.bt + 1
+                  fun range(c: Cd) = c.lo - c.hi + 1
+                  fun bullRej(c: Cd): Boolean {
+                      val lw = c.lo - c.bb
+                      val rg = range(c)
+                      return lw >= minW && lw >= 0.5f * rg && lw >= 1.5f * body(c) && (c.closeY - c.hi) <= 0.4f * rg
+                  }
+                  fun bearRej(c: Cd): Boolean {
+                      val uw = c.bt - c.hi
+                      val rg = range(c)
+                      return uw >= minW && uw >= 0.5f * rg && uw >= 1.5f * body(c) && (c.lo - c.closeY) <= 0.4f * rg
+                  }
+                  val recent = list.subList(max(0, n - 12), n - 2).map { body(it) }.sorted()
+                  val mb = max(3, recent[recent.size / 2])
+                  fun impulse(c: Cd) = body(c) >= 2 * mb && body(c) >= 0.6f * range(c)
+                  fun doji(c: Cd) = body(c) <= 0.15f * range(c) && range(c) >= 2 * minW
+                  val momUp = (impulse(last) && last.up) || (impulse(prev) && prev.up)
+                  val momDn = (impulse(last) && !last.up) || (impulse(prev) && !prev.up)
+                  val isDoji = doji(last)
+                  val wickBull = if (bullRej(last) || bullRej(prev)) (if (callEv.isNotEmpty()) 2 else 1) else 0
+                  val wickBear = if (bearRej(last) || bearRej(prev)) (if (putEv.isNotEmpty()) 2 else 1) else 0
+
+                  fun lvl(e: List<Ev>): Int =
+                      if (e.isEmpty()) 0 else min(4, e.maxOf { it.pts } + (if (e.size >= 2) 1 else 0))
+                  fun b(x: Boolean) = if (x) 1 else 0
+                  var call = lvl(callEv) + wickBull + dblBull + b(r < 38) + b(macd > 0) + b(up5 > 1) + b(last.up) + b(momUp)
+                  var put = lvl(putEv) + wickBear + dblBear + b(r > 62) + b(macd < 0) + b(up5 < -1) + b(!last.up) + b(momDn)
+                  if (isDoji && callEv.isEmpty() && putEv.isEmpty()) {
+                      call = max(0, call - 1)
+                      put = max(0, put - 1)
+                  }
+                  val raw = if (call >= thr && call >= put + 2) "CALL" else if (put >= thr && put >= call + 2) "PUT" else "WAIT"
+
+                  fun lab(e: List<Ev>) = e.sortedByDescending { it.pts }.map { it.label }.distinct().take(2).joinToString("+")
+                  val sb = StringBuilder("RSI ").append(r.roundToInt()).append(" · ").append(call).append(":").append(put)
+                  if (callEv.isNotEmpty()) sb.append(" · ▲").append(lab(callEv))
+                  if (putEv.isNotEmpty()) sb.append(" · ▼").append(lab(putEv))
+                  if (dbl == 1) sb.append(" · W")
+                  if (dbl == 2) sb.append(" · M")
+                  if (wickBull > 0) sb.append(" · ниж.тень")
+                  if (wickBear > 0) sb.append(" · верх.тень")
+                  if (isDoji) sb.append(" · додж")
+                  if (momUp || momDn) sb.append(" · импульс")
+                  if (channel) sb.append(" · канал")
+                  sb.append(" · св.").append(n)
+                  val feat = r.roundToInt().toString() + ";" + call + ";" + put + ";" + supCnt + ";" + resCnt + ";" +
+                      wickBull + ";" + wickBear + ";" + lineEv + ";" + dbl + ";" + (if (momUp || momDn) 1 else 0)
+
+                  // уровни для показа: самые сильные и ближайшие к цене
+                  val show = levels.filter { it[1] >= 2 }.sortedBy { abs(it[0] - last.closeY) }.take(5).toMutableList()
+                  if (show.size < 2) {
+                      for (lv in levels.sortedBy { abs(it[0] - last.closeY) }) {
+                          if (show.size >= 3) break
+                          if (show.none { it === lv }) show.add(lv)
+                      }
+                  }
+                  return Result(true, "", n, raw, call, put, sb.toString(), feat, list, show, lines, sw)
+              }
+          }
+          EOF_7
+          mkdir -p app/src/main/java/app/signalscan
+          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_8'
           package app.signalscan
 
           import android.app.Notification
@@ -376,14 +786,13 @@ jobs:
           import kotlin.math.min
           import kotlin.math.roundToInt
 
-          class Cd(val up: Boolean, val hi: Int, val lo: Int, val bt: Int, val bb: Int) {
-              val closeY: Int get() = if (up) bt else bb
-          }
-
           class Trade(val minute: Long, val sig: String, val feat: String)
+
+          class Ov(val iw: Int, val ih: Int, val x0: Int, val y0: Int, val w: Int, val levels: List<IntArray>, val lines: List<Line>)
 
           class FrameView(ctx: Context, private val prefs: SharedPreferences, private val onDone: () -> Unit) : View(ctx) {
               @Volatile var selecting = false
+              @Volatile var ov: Ov? = null
               private var x0 = 0f
               private var y0 = 0f
               private var x1 = 0f
@@ -395,6 +804,22 @@ jobs:
                   color = Color.parseColor("#00E5FF")
               }
               private val dim = Paint().apply { color = Color.parseColor("#88000000") }
+              private val lvPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 2f
+                  color = Color.parseColor("#00E5FF")
+                  pathEffect = android.graphics.DashPathEffect(floatArrayOf(14f, 10f), 0f)
+              }
+              private val supPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 2f
+                  color = Color.parseColor("#448AFF")
+              }
+              private val resPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 2f
+                  color = Color.parseColor("#E040FB")
+              }
               private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                   color = Color.WHITE
                   textSize = 40f
@@ -415,6 +840,22 @@ jobs:
                       val r = prefs.getFloat("r", 0.86f) * w
                       val b = prefs.getFloat("b", 0.62f) * h
                       c.drawRect(l - 6, t - 6, r + 6, b + 6, line)
+                      val o = ov
+                      if (o != null && prefs.getBoolean("draw", true)) {
+                          val sx = w / o.iw
+                          val sy = h / o.ih
+                          for (lv in o.levels) {
+                              val y = (o.y0 + lv[0]) * sy
+                              c.drawLine(o.x0 * sx, y, (o.x0 + o.w) * sx, y, lvPaint)
+                          }
+                          for (ln in o.lines) {
+                              val xa = (o.x0 + ln.x1) * sx
+                              val ya = (o.y0 + ln.y1) * sy
+                              val xb = (o.x0 + o.w) * sx
+                              val yb = (o.y0 + ln.yAt(o.w).toFloat()) * sy
+                              c.drawLine(xa, ya, xb, yb, if (ln.support) supPaint else resPaint)
+                          }
+                      }
                   }
               }
 
@@ -601,6 +1042,8 @@ jobs:
                   it.textSize = 11f
                   it.setTextColor(Color.parseColor("#C8D4E3"))
                   it.gravity = Gravity.CENTER
+                  it.maxWidth = (dm.widthPixels * 0.92f).toInt()
+                  it.maxLines = 2
                   val sx = TextView(this)
                   sx.text = ""
                   sx.textSize = 11f
@@ -747,46 +1190,6 @@ jobs:
                   ui.post { render() }
               }
 
-              private fun cls(r: Int, g: Int, b: Int): Int {
-                  val mx = max(r, max(g, b))
-                  val mn = min(r, min(g, b))
-                  val d = mx - mn
-                  if (mx < 64 || d == 0) return 0
-                  val v = mx / 255f
-                  val s = d.toFloat() / mx
-                  if (v < 0.25f || s < 0.28f) return 0
-                  var h = when (mx) {
-                      r -> 60f * (((g - b).toFloat() / d) % 6f)
-                      g -> 60f * ((b - r).toFloat() / d + 2f)
-                      else -> 60f * ((r - g).toFloat() / d + 4f)
-                  }
-                  if (h < 0f) h += 360f
-                  val st = if (v > 0.55f && s > 0.5f) 4 else 0
-                  if (s > 0.35f && v > 0.28f && (h < 25f || h > 335f)) return 1 + st
-                  if (h > 65f && h < 175f) return 2 + st
-                  return 0
-              }
-
-              private fun rsi(a: List<Double>, p: Int = 14): Double {
-                  if (a.size < p + 1) return 50.0
-                  var gain = 0.0
-                  var loss = 0.0
-                  for (i in a.size - p until a.size) {
-                      val d = a[i] - a[i - 1]
-                      if (d > 0) gain += d else loss -= d
-                  }
-                  if (loss == 0.0) return if (gain > 0) 100.0 else 50.0
-                  return 100.0 - 100.0 / (1.0 + gain / loss)
-              }
-
-              private fun ema(a: List<Double>, p: Int): Double {
-                  if (a.isEmpty()) return 0.0
-                  var e = a[0]
-                  val k = 2.0 / (p + 1)
-                  for (i in 1 until a.size) e = k * a[i] + (1 - k) * e
-                  return e
-              }
-
               private fun evaluate(t: Trade, list: List<Cd>) {
                   if (list.size < 2) return
                   val cur = list[list.size - 1].closeY
@@ -800,97 +1203,6 @@ jobs:
                   }
                   val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(t.minute * 60000))
                   Journal.add(this, stamp + ";" + t.sig + ";" + t.feat + ";" + res)
-              }
-
-              private fun bullRej(c: Cd, minW: Int): Boolean {
-                  val body = c.bb - c.bt + 1
-                  val range = c.lo - c.hi + 1
-                  val lw = c.lo - c.bb
-                  return lw >= minW && lw >= 2 * body && lw >= 0.4f * range
-              }
-
-              private fun bearRej(c: Cd, minW: Int): Boolean {
-                  val body = c.bb - c.bt + 1
-                  val range = c.lo - c.hi + 1
-                  val uw = c.bt - c.hi
-                  return uw >= minW && uw >= 2 * body && uw >= 0.4f * range
-              }
-
-              private class Bd(var c: Int, var y0: Int, var y1: Int, var last: Int, var cx: Double) {
-                  var sx = cx
-                  var n = 1
-              }
-
-              // свечи: сначала тела по ярким цветам, потом тени по обычным
-              private fun detect(cm: ByteArray, w: Int, h: Int, minBody: Int): ArrayList<Cd> {
-                  val all = ArrayList<Bd>()
-                  val active = ArrayList<Bd>()
-                  for (y in 0 until h) {
-                      val base = y * w
-                      var x = 0
-                      while (x < w) {
-                          val v = cm[base + x].toInt()
-                          val sc = if ((v and 4) != 0) (v and 3) else 0
-                          if (sc == 0) { x++; continue }
-                          var e = x
-                          while (e + 1 < w) {
-                              val v2 = cm[base + e + 1].toInt()
-                              val s2 = if ((v2 and 4) != 0) (v2 and 3) else 0
-                              if (s2 == sc) e++ else break
-                          }
-                          val len = e - x + 1
-                          if (len in minBody..60) {
-                              val cx = (x + e) / 2.0
-                              var hit: Bd? = null
-                              for (b in active) {
-                                  if (b.c == sc && abs(b.cx - cx) <= 3.0 && y - b.last <= 3) { hit = b; break }
-                              }
-                              if (hit == null) {
-                                  val nb = Bd(sc, y, y, y, cx)
-                                  active.add(nb)
-                                  all.add(nb)
-                              } else {
-                                  hit.y1 = y
-                                  hit.last = y
-                                  hit.sx += cx
-                                  hit.n++
-                                  hit.cx = hit.sx / hit.n
-                              }
-                          }
-                          x = e + 1
-                      }
-                      active.removeAll { y - it.last > 3 }
-                  }
-                  all.sortBy { it.cx }
-                  val merged = ArrayList<Bd>()
-                  for (b in all) {
-                      val m = if (merged.isEmpty()) null else merged[merged.size - 1]
-                      if (m != null && m.c == b.c && abs(m.cx - b.cx) <= 3.0) {
-                          m.y0 = min(m.y0, b.y0)
-                          m.y1 = max(m.y1, b.y1)
-                      } else {
-                          merged.add(b)
-                      }
-                  }
-                  val out = ArrayList<Cd>()
-                  for (b in merged) {
-                      val cx = Math.round(b.cx).toInt()
-                      val c = b.c
-                      fun has(y: Int): Boolean {
-                          if (y < 0 || y >= h) return false
-                          for (k in -1..1) {
-                              val xx = cx + k
-                              if (xx in 0 until w && (cm[y * w + xx].toInt() and 3) == c) return true
-                          }
-                          return false
-                      }
-                      var hi = b.y0
-                      while (hi - 1 >= 0 && (has(hi - 1) || has(hi - 2))) hi--
-                      var lo = b.y1
-                      while (lo + 1 < h && (has(lo + 1) || has(lo + 2))) lo++
-                      out.add(Cd(c == 2, hi, lo, b.y0, b.y1))
-                  }
-                  return out
               }
 
               private fun analyze(buf: java.nio.ByteBuffer, stride: Int, iw: Int, ih: Int) {
@@ -929,65 +1241,22 @@ jobs:
                       var i = (y0 + y) * stride + x0 * 4
                       val rowBase = y * w
                       for (x in 0 until w) {
-                          cm[rowBase + x] = cls(ch(i), ch(i + 1), ch(i + 2)).toByte()
+                          cm[rowBase + x] = Analyzer.cls(ch(i), ch(i + 1), ch(i + 2)).toByte()
                           i += 4
                       }
                   }
-                  var candles = detect(cm, w, h, 5)
-                  if (candles.size < 8) candles = detect(cm, w, h, 3)
-                  val list = if (candles.size > 70) candles.subList(candles.size - 70, candles.size) else candles
-                  val n = list.size
-                  if (n < 8) {
-                      problem("свечей " + n + " (нужно 8+): нажмите ▢ и выделите график")
+                  val res = Analyzer.analyze(cm, w, h, prefs.getInt("thr", 5))
+                  if (!res.ok) {
+                      val f = frame
+                      ui.post { f?.ov = null; f?.invalidate() }
+                      problem(res.msg)
                       return
                   }
                   problem = null
-
-                  val prices = list.map { (h - it.closeY).toDouble() }
-                  val r = rsi(prices)
-                  val macd = ema(prices, 5) - ema(prices, 12)
-                  val last = list[n - 1]
-                  val prev = list[n - 2]
-                  val up5 = list.takeLast(5).fold(0) { s, c -> s + if (c.up) 1 else -1 }
-
-                  // уровни слева: пики и впадины (по теням), последние 4 свечи не считаются
-                  val med = list.map { it.lo - it.hi }.sorted()[n / 2]
-                  val tol = max(5, (med * 0.25f).toInt())
-                  val minW = max(4, (med * 0.2f).toInt())
-                  val swH = ArrayList<Int>()
-                  val swL = ArrayList<Int>()
-                  for (i in 2..(n - 5)) {
-                      var isH = true
-                      var isL = true
-                      for (k in -2..2) {
-                          if (k == 0) continue
-                          if (list[i + k].hi < list[i].hi) isH = false
-                          if (list[i + k].lo > list[i].lo) isL = false
-                      }
-                      if (isH) swH.add(list[i].hi)
-                      if (isL) swL.add(list[i].lo)
-                  }
-                  val supHits = max(swL.count { abs(it - last.lo) <= tol }, swL.count { abs(it - prev.lo) <= tol })
-                  val resHits = max(swH.count { abs(it - last.hi) <= tol }, swH.count { abs(it - prev.hi) <= tol })
-                  val supPts = if (supHits == 0) 0 else if (supHits == 1) 2 else 3
-                  val resPts = if (resHits == 0) 0 else if (resHits == 1) 2 else 3
-                  val wickBull = if (bullRej(last, minW) || bullRej(prev, minW)) 1 else 0
-                  val wickBear = if (bearRej(last, minW) || bearRej(prev, minW)) 1 else 0
-
-                  fun b(x: Boolean) = if (x) 1 else 0
-                  val call = supPts + wickBull + b(r < 38) + b(macd > 0) + b(up5 > 1) + b(last.up)
-                  val put = resPts + wickBear + b(r > 62) + b(macd < 0) + b(up5 < -1) + b(!last.up)
-                  val thr = prefs.getInt("thr", 4)
-                  val raw = if (call >= thr && call >= put + 2) "CALL" else if (put >= thr && put >= call + 2) "PUT" else "WAIT"
-
-                  val sb = StringBuilder("RSI ").append(r.roundToInt()).append(" · ").append(call).append(":").append(put)
-                  if (supHits > 0) sb.append(" · опора×").append(supHits)
-                  if (resHits > 0) sb.append(" · сопрот.×").append(resHits)
-                  if (wickBull == 1) sb.append(" · ниж.тень")
-                  if (wickBear == 1) sb.append(" · верх.тень")
-                  sb.append(" · св.").append(n)
-                  val info = sb.toString()
-                  val feat = r.roundToInt().toString() + ";" + call + ";" + put + ";" + supHits + ";" + resHits + ";" + wickBull + ";" + wickBear
+                  val list = res.candles
+                  val raw = res.sig
+                  val info = res.info
+                  val feat = res.feat
 
                   val now = System.currentTimeMillis()
                   val minute = now / 60000
@@ -1019,7 +1288,14 @@ jobs:
                           ui.post { alert(raw) }
                       }
                   }
-                  ui.post { render() }
+
+                  // 4) найденные уровни и линии - на экран
+                  val ov = Ov(iw, ih, x0, y0, w, res.levels, res.lines)
+                  ui.post {
+                      frame?.ov = ov
+                      frame?.invalidate()
+                      render()
+                  }
               }
 
               override fun onDestroy() {
@@ -1037,7 +1313,7 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_7
+          EOF_8
       - name: Build APK
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Rename APK
