@@ -16,6 +16,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Stable signing key
+        run: |
+          mkdir -p ~/.android
+          echo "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" | base64 -d > ~/.android/debug.keystore
       - name: Create project files
         run: |
           cat > settings.gradle <<'EOF_0'
@@ -59,8 +63,8 @@ jobs:
                   applicationId 'app.signalscan'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -112,23 +116,25 @@ jobs:
           import android.os.Build
           import android.os.Bundle
           import android.provider.Settings
-          import android.view.Gravity
           import android.widget.Button
           import android.widget.LinearLayout
           import android.widget.ScrollView
+          import android.widget.SeekBar
           import android.widget.TextView
           import android.widget.Toast
 
           class MainActivity : Activity() {
               private val reqCapture = 41
               private lateinit var status: TextView
+              private lateinit var stats: TextView
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   val d = resources.displayMetrics.density
+                  val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
                   val root = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding((18 * d).toInt(), (34 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
+                      setPadding((18 * d).toInt(), (34 * d).toInt(), (18 * d).toInt(), (24 * d).toInt())
                   }
                   val scroll = ScrollView(this).apply {
                       setBackgroundColor(Color.parseColor("#0B1325"))
@@ -143,17 +149,34 @@ jobs:
                   }
                   fun button(t: String, bg: String, fg: String, click: () -> Unit) = Button(this).apply {
                       text = t
-                      textSize = 16f
+                      textSize = 15f
                       setTextColor(Color.parseColor(fg))
                       setBackgroundColor(Color.parseColor(bg))
                       setOnClickListener { click() }
                       layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT, (54 * d).toInt()
+                          LinearLayout.LayoutParams.MATCH_PARENT, (52 * d).toInt()
                       ).apply { topMargin = (10 * d).toInt() }
                   }
+                  fun seek(title: String, key: String, min: Int, max: Int, def: Int) {
+                      val t = label("", 14f, "#E6F0F9")
+                      val sb = SeekBar(this)
+                      sb.max = max - min
+                      sb.progress = prefs.getInt(key, def) - min
+                      t.text = title + ": " + (sb.progress + min)
+                      sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                              prefs.edit().putInt(key, p + min).apply()
+                              t.text = title + ": " + (p + min)
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                      root.addView(t)
+                      root.addView(sb)
+                  }
 
-                  root.addView(label("Signal Scan", 28f, "#5CA7A7", true))
-                  root.addView(label("Анализ свечей 1 мин в реальном времени: ВВЕРХ / ВНИЗ", 14f, "#8A9BAE"))
+                  root.addView(label("Signal Scan 1.1", 28f, "#5CA7A7", true))
+                  root.addView(label("Свечи 1 мин: уровни слева, тени, сигнал за N секунд до конца свечи, журнал плюсов и минусов", 14f, "#8A9BAE"))
                   status = label("", 14f, "#E6F0F9")
                   root.addView(status)
                   root.addView(button("1. Разрешить окно поверх приложений", "#20314B", "#E6F0F9") {
@@ -164,14 +187,35 @@ jobs:
                       stopService(Intent(this, CaptureService::class.java))
                       Toast.makeText(this, "Остановлено", Toast.LENGTH_SHORT).show()
                   })
+
+                  root.addView(label("\nНастройки", 18f, "#5CA7A7", true))
+                  seek("Минимум баллов для сигнала (меньше = чаще сигналы)", "thr", 3, 7, 4)
+                  seek("Сигнал за сколько секунд до конца свечи", "lock", 5, 20, 10)
+
+                  root.addView(label("\nЖурнал", 18f, "#5CA7A7", true))
+                  stats = label("", 14f, "#E6F0F9")
+                  root.addView(stats)
+                  root.addView(button("Поделиться журналом", "#20314B", "#E6F0F9") { shareJournal() })
+                  val clear = button("Очистить журнал (удерживать)", "#3D2B1D", "#E6F0F9") {
+                      Toast.makeText(this, "Чтобы очистить, удерживайте кнопку", Toast.LENGTH_SHORT).show()
+                  }
+                  clear.setOnLongClickListener {
+                      Journal.clear(this)
+                      refreshStats()
+                      Toast.makeText(this, "Журнал очищен", Toast.LENGTH_SHORT).show()
+                      true
+                  }
+                  root.addView(clear)
+
                   root.addView(
                       label(
                           "\nКак пользоваться:\n" +
                               "1) Нажмите «Запустить анализ» и разрешите запись экрана («Весь экран»).\n" +
-                              "2) Откройте Pocket Option, поставьте график 1 мин.\n" +
-                              "3) Слева появятся кнопки: ▢ выделить область графика (только свечи, без шкалы цены справа), ■ стоп.\n" +
-                              "4) Сверху панель: ▲ ВВЕРХ / ▼ ВНИЗ / ● ЖДИ и секунды до новой свечи.\n\n" +
-                              "Если панель пишет «ЧЁРНЫЙ КАДР» — приложение блокирует запись экрана, откройте график в браузере.",
+                              "2) Откройте Pocket Option, график 1 мин.\n" +
+                              "3) Слева кнопки: ▢ выделить область графика (свечи, без шкалы цены), ■ стоп.\n" +
+                              "4) До сигнала панель пишет ЖДИ и секунды. За N секунд до конца свечи появляется решение: ▲ ВВЕРХ / ▼ ВНИЗ / ● ЖДИ.\n" +
+                              "5) Результат считается автоматически через минуту и пишется в журнал.\n\n" +
+                              "«ЧЁРНЫЙ КАДР» — приложение блокирует запись экрана, откройте график в браузере.",
                           14f, "#B9C7D7"
                       )
                   )
@@ -187,6 +231,39 @@ jobs:
                   super.onResume()
                   val ok = Settings.canDrawOverlays(this)
                   status.text = if (ok) "Окно поверх приложений: ✓ разрешено" else "Окно поверх приложений: ✗ нажмите кнопку 1"
+                  refreshStats()
+              }
+
+              private fun refreshStats() {
+                  val s = Journal.stats(this)
+                  val total = s[0] + s[1]
+                  val rate = if (total > 0) (100 * s[0] / total).toString() + "%" else "—"
+                  val sb = StringBuilder()
+                  sb.append("Плюсов: ").append(s[0]).append("   Минусов: ").append(s[1])
+                      .append("   Ничьих: ").append(s[2]).append("\nПроцент плюсов: ").append(rate)
+                  val last = Journal.lines(this).takeLast(8).reversed()
+                  if (last.isNotEmpty()) sb.append("\n\nПоследние:")
+                  for (l in last) {
+                      val p = l.split(";")
+                      if (p.size >= 3) {
+                          val t = p[0].substringAfter(' ')
+                          val sg = if (p[1] == "CALL") "▲ ВВЕРХ" else "▼ ВНИЗ"
+                          val r = when (p.last()) { "W" -> "✓ плюс"; "L" -> "✗ минус"; else -> "= ничья" }
+                          sb.append("\n").append(t).append("  ").append(sg).append("  ").append(r)
+                      }
+                  }
+                  stats.text = sb.toString()
+              }
+
+              private fun shareJournal() {
+                  val rows = Journal.lines(this).takeLast(300)
+                  if (rows.isEmpty()) {
+                      Toast.makeText(this, "Журнал пока пуст", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val csv = Journal.HEADER + "\n" + rows.joinToString("\n")
+                  val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, csv)
+                  startActivity(Intent.createChooser(i, "Журнал"))
               }
 
               private fun startCapture() {
@@ -214,7 +291,48 @@ jobs:
           }
           EOF_5
           mkdir -p app/src/main/java/app/signalscan
-          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_6'
+          cat > app/src/main/java/app/signalscan/Journal.kt <<'EOF_6'
+          package app.signalscan
+
+          import android.content.Context
+          import java.io.File
+
+          object Journal {
+              private fun file(ctx: Context) = File(ctx.filesDir, "journal.csv")
+
+              fun add(ctx: Context, row: String) {
+                  try { file(ctx).appendText(row + "\n") } catch (e: Exception) { }
+              }
+
+              fun lines(ctx: Context): List<String> {
+                  return try {
+                      val f = file(ctx)
+                      if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()
+                  } catch (e: Exception) { emptyList() }
+              }
+
+              fun clear(ctx: Context) {
+                  try { file(ctx).delete() } catch (e: Exception) { }
+              }
+
+              // [плюсы, минусы, ничьи]
+              fun stats(ctx: Context): IntArray {
+                  val s = IntArray(3)
+                  for (l in lines(ctx)) {
+                      when (l.substringAfterLast(';')) {
+                          "W" -> s[0]++
+                          "L" -> s[1]++
+                          "T" -> s[2]++
+                      }
+                  }
+                  return s
+              }
+
+              const val HEADER = "время;сигнал;rsi;баллы_вверх;баллы_вниз;опора;сопротивление;нижняя_тень;верхняя_тень;итог"
+          }
+          EOF_6
+          mkdir -p app/src/main/java/app/signalscan
+          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_7'
           package app.signalscan
 
           import android.app.Notification
@@ -253,11 +371,16 @@ jobs:
           import android.view.WindowManager
           import android.widget.LinearLayout
           import android.widget.TextView
+          import kotlin.math.abs
           import kotlin.math.max
           import kotlin.math.min
           import kotlin.math.roundToInt
 
-          class Cd(val up: Boolean, val closeY: Int)
+          class Cd(val up: Boolean, val hi: Int, val lo: Int, val bt: Int, val bb: Int) {
+              val closeY: Int get() = if (up) bt else bb
+          }
+
+          class Trade(val minute: Long, val sig: String, val feat: String)
 
           class FrameView(ctx: Context, private val prefs: SharedPreferences, private val onDone: () -> Unit) : View(ctx) {
               @Volatile var selecting = false
@@ -288,7 +411,7 @@ jobs:
                       if (dragging) c.drawRect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), line)
                   } else {
                       val l = prefs.getFloat("l", 0.02f) * w
-                      val t = prefs.getFloat("t", 0.14f) * h
+                      val t = prefs.getFloat("t", 0.2f) * h
                       val r = prefs.getFloat("r", 0.86f) * w
                       val b = prefs.getFloat("b", 0.62f) * h
                       c.drawRect(l - 6, t - 6, r + 6, b + 6, line)
@@ -347,11 +470,18 @@ jobs:
               private var tools: LinearLayout? = null
               private var tone: ToneGenerator? = null
               private var lastRun = 0L
-              private var lastSig = "WAIT"
-              private var pendSig = "WAIT"
-              private var pendCnt = 0
-              @Volatile private var lastInfo = "запуск…"
+              private var statText: TextView? = null
               private var running = false
+              private var pending: Trade? = null
+              @Volatile private var problem: String? = "запуск…"
+              @Volatile private var liveSig = "WAIT"
+              @Volatile private var lockedMinute = -1L
+              @Volatile private var lockedSig = "WAIT"
+              @Volatile private var lockedInfo = ""
+              @Volatile private var wins = 0
+              @Volatile private var losses = 0
+              @Volatile private var ties = 0
+              @Volatile private var lastResult = ""
 
               override fun onBind(intent: Intent?): IBinder? = null
 
@@ -366,6 +496,8 @@ jobs:
                   startAsForeground()
                   try {
                       prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
+                      val st = Journal.stats(this)
+                      wins = st[0]; losses = st[1]; ties = st[2]
                       wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                       try { tone = ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: Exception) { }
                       buildOverlays()
@@ -404,7 +536,7 @@ jobs:
                   }, ui)
                   val dm = DisplayMetrics()
                   wm!!.defaultDisplay.getRealMetrics(dm)
-                  val scale = min(1f, 720f / dm.widthPixels)
+                  val scale = min(1f, 1080f / dm.widthPixels)
                   val w = max(64, (dm.widthPixels * scale).toInt())
                   val h = max(64, (dm.heightPixels * scale).toInt())
                   val t = HandlerThread("scan")
@@ -460,17 +592,24 @@ jobs:
                   box.background = bgd
                   val st = TextView(this)
                   st.text = "● ЖДИ"
-                  st.textSize = 24f
+                  st.textSize = 22f
                   st.setTextColor(Color.WHITE)
                   st.typeface = Typeface.DEFAULT_BOLD
                   st.gravity = Gravity.CENTER
                   val it = TextView(this)
-                  it.text = lastInfo
+                  it.text = "запуск…"
                   it.textSize = 11f
                   it.setTextColor(Color.parseColor("#C8D4E3"))
                   it.gravity = Gravity.CENTER
+                  val sx = TextView(this)
+                  sx.text = ""
+                  sx.textSize = 11f
+                  sx.setTextColor(Color.parseColor("#9FB3C8"))
+                  sx.gravity = Gravity.CENTER
                   box.addView(st)
                   box.addView(it)
+                  box.addView(sx)
+                  statText = sx
                   val plp = WindowManager.LayoutParams(
                       WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
@@ -534,25 +673,49 @@ jobs:
 
               private val tick = object : Runnable {
                   override fun run() {
-                      val left = 60 - ((System.currentTimeMillis() / 1000) % 60).toInt()
-                      infoText?.text = lastInfo + " · " + left + "с"
+                      render()
                       ui.postDelayed(this, 1000)
                   }
               }
 
-              private fun applySignal(sig: String, info: String) {
-                  lastInfo = info
-                  val label: String
-                  val color: String
-                  when (sig) {
-                      "CALL" -> { label = "▲ ВВЕРХ"; color = "#EE1E88E5" }
-                      "PUT" -> { label = "▼ ВНИЗ"; color = "#EEFB8C00" }
-                      else -> { label = "● ЖДИ"; color = "#CC1A2940" }
+              private fun hint(sig: String) = when (sig) { "CALL" -> "▲"; "PUT" -> "▼"; else -> "—" }
+
+              private fun render() {
+                  val now = System.currentTimeMillis()
+                  val minute = now / 60000
+                  val left = 60 - ((now / 1000) % 60).toInt()
+                  val lockSec = prefs.getInt("lock", 10)
+                  var sig = "WAIT"
+                  val title: String
+                  val line: String
+                  val p = problem
+                  if (p != null) {
+                      title = "● ЖДИ"
+                      line = p
+                  } else if (left <= lockSec) {
+                      if (lockedMinute == minute) {
+                          sig = lockedSig
+                          title = when (sig) { "CALL" -> "▲ ВВЕРХ"; "PUT" -> "▼ ВНИЗ"; else -> "● ЖДИ" }
+                          line = lockedInfo + " · " + left + "с"
+                      } else {
+                          title = "● …"
+                          line = "считаю · " + left + "с"
+                      }
+                  } else {
+                      title = "● ЖДИ"
+                      line = "сигнал через " + (left - lockSec) + "с · сейчас " + hint(liveSig)
                   }
-                  sigText?.text = label
+                  sigText?.text = title
+                  infoText?.text = line
+                  val total = wins + losses
+                  val rate = if (total > 0) " (" + (100 * wins / total) + "%)" else ""
+                  statText?.text = (if (lastResult.isNotEmpty()) lastResult + " · " else "") + "✓" + wins + " ✗" + losses + rate
+                  val color = when (sig) {
+                      "CALL" -> "#EE1E88E5"
+                      "PUT" -> "#EEFB8C00"
+                      else -> "#CC1A2940"
+                  }
                   (panel?.background as? GradientDrawable)?.setColor(Color.parseColor(color))
-                  if (sig != "WAIT" && sig != lastSig) alert(sig)
-                  lastSig = sig
               }
 
               private fun alert(sig: String) {
@@ -578,15 +741,17 @@ jobs:
                   }
               }
 
-              private fun post(sig: String, info: String) {
-                  ui.post { applySignal(sig, info) }
+              private fun problem(msg: String) {
+                  problem = msg
+                  liveSig = "WAIT"
+                  ui.post { render() }
               }
 
               private fun cls(r: Int, g: Int, b: Int): Int {
                   val mx = max(r, max(g, b))
                   val mn = min(r, min(g, b))
                   val d = mx - mn
-                  if (mx == 0 || d == 0) return 0
+                  if (mx < 64 || d == 0) return 0
                   val v = mx / 255f
                   val s = d.toFloat() / mx
                   if (v < 0.25f || s < 0.28f) return 0
@@ -596,8 +761,9 @@ jobs:
                       else -> 60f * ((r - g).toFloat() / d + 4f)
                   }
                   if (h < 0f) h += 360f
-                  if (s > 0.35f && v > 0.28f && (h < 25f || h > 335f)) return 1
-                  if (h > 65f && h < 175f) return 2
+                  val st = if (v > 0.55f && s > 0.5f) 4 else 0
+                  if (s > 0.35f && v > 0.28f && (h < 25f || h > 335f)) return 1 + st
+                  if (h > 65f && h < 175f) return 2 + st
                   return 0
               }
 
@@ -621,22 +787,124 @@ jobs:
                   return e
               }
 
+              private fun evaluate(t: Trade, list: List<Cd>) {
+                  if (list.size < 2) return
+                  val cur = list[list.size - 1].closeY
+                  val prev = list[list.size - 2].closeY
+                  val diff = prev - cur // > 0: цена выросла (y на экране меньше)
+                  val res = if (abs(diff) < 2) "T" else if ((t.sig == "CALL") == (diff > 0)) "W" else "L"
+                  when (res) {
+                      "W" -> { wins++; lastResult = "✓ плюс" }
+                      "L" -> { losses++; lastResult = "✗ минус" }
+                      else -> { ties++; lastResult = "= ничья" }
+                  }
+                  val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(t.minute * 60000))
+                  Journal.add(this, stamp + ";" + t.sig + ";" + t.feat + ";" + res)
+              }
+
+              private fun bullRej(c: Cd, minW: Int): Boolean {
+                  val body = c.bb - c.bt + 1
+                  val range = c.lo - c.hi + 1
+                  val lw = c.lo - c.bb
+                  return lw >= minW && lw >= 2 * body && lw >= 0.4f * range
+              }
+
+              private fun bearRej(c: Cd, minW: Int): Boolean {
+                  val body = c.bb - c.bt + 1
+                  val range = c.lo - c.hi + 1
+                  val uw = c.bt - c.hi
+                  return uw >= minW && uw >= 2 * body && uw >= 0.4f * range
+              }
+
+              private class Bd(var c: Int, var y0: Int, var y1: Int, var last: Int, var cx: Double) {
+                  var sx = cx
+                  var n = 1
+              }
+
+              // свечи: сначала тела по ярким цветам, потом тени по обычным
+              private fun detect(cm: ByteArray, w: Int, h: Int, minBody: Int): ArrayList<Cd> {
+                  val all = ArrayList<Bd>()
+                  val active = ArrayList<Bd>()
+                  for (y in 0 until h) {
+                      val base = y * w
+                      var x = 0
+                      while (x < w) {
+                          val v = cm[base + x].toInt()
+                          val sc = if ((v and 4) != 0) (v and 3) else 0
+                          if (sc == 0) { x++; continue }
+                          var e = x
+                          while (e + 1 < w) {
+                              val v2 = cm[base + e + 1].toInt()
+                              val s2 = if ((v2 and 4) != 0) (v2 and 3) else 0
+                              if (s2 == sc) e++ else break
+                          }
+                          val len = e - x + 1
+                          if (len in minBody..60) {
+                              val cx = (x + e) / 2.0
+                              var hit: Bd? = null
+                              for (b in active) {
+                                  if (b.c == sc && abs(b.cx - cx) <= 3.0 && y - b.last <= 3) { hit = b; break }
+                              }
+                              if (hit == null) {
+                                  val nb = Bd(sc, y, y, y, cx)
+                                  active.add(nb)
+                                  all.add(nb)
+                              } else {
+                                  hit.y1 = y
+                                  hit.last = y
+                                  hit.sx += cx
+                                  hit.n++
+                                  hit.cx = hit.sx / hit.n
+                              }
+                          }
+                          x = e + 1
+                      }
+                      active.removeAll { y - it.last > 3 }
+                  }
+                  all.sortBy { it.cx }
+                  val merged = ArrayList<Bd>()
+                  for (b in all) {
+                      val m = if (merged.isEmpty()) null else merged[merged.size - 1]
+                      if (m != null && m.c == b.c && abs(m.cx - b.cx) <= 3.0) {
+                          m.y0 = min(m.y0, b.y0)
+                          m.y1 = max(m.y1, b.y1)
+                      } else {
+                          merged.add(b)
+                      }
+                  }
+                  val out = ArrayList<Cd>()
+                  for (b in merged) {
+                      val cx = Math.round(b.cx).toInt()
+                      val c = b.c
+                      fun has(y: Int): Boolean {
+                          if (y < 0 || y >= h) return false
+                          for (k in -1..1) {
+                              val xx = cx + k
+                              if (xx in 0 until w && (cm[y * w + xx].toInt() and 3) == c) return true
+                          }
+                          return false
+                      }
+                      var hi = b.y0
+                      while (hi - 1 >= 0 && (has(hi - 1) || has(hi - 2))) hi--
+                      var lo = b.y1
+                      while (lo + 1 < h && (has(lo + 1) || has(lo + 2))) lo++
+                      out.add(Cd(c == 2, hi, lo, b.y0, b.y1))
+                  }
+                  return out
+              }
+
               private fun analyze(buf: java.nio.ByteBuffer, stride: Int, iw: Int, ih: Int) {
                   val x0 = max(0, (prefs.getFloat("l", 0.02f) * iw).toInt())
                   val x1 = min(iw, (prefs.getFloat("r", 0.86f) * iw).toInt())
-                  val y0 = max(0, (prefs.getFloat("t", 0.14f) * ih).toInt())
+                  val y0 = max(0, (prefs.getFloat("t", 0.2f) * ih).toInt())
                   val y1 = min(ih, (prefs.getFloat("b", 0.62f) * ih).toInt())
                   val w = x1 - x0
                   val h = y1 - y0
                   if (w < 40 || h < 40) {
-                      post("WAIT", "область слишком мала: нажмите ▢")
+                      problem("область слишком мала: нажмите ▢")
                       return
                   }
                   fun ch(i: Int) = buf.get(i).toInt() and 255
-                  fun px(x: Int, y: Int): Int {
-                      val i = y * stride + x * 4
-                      return cls(ch(i), ch(i + 1), ch(i + 2))
-                  }
 
                   // чёрный кадр = приложение запретило запись экрана
                   var bright = 0
@@ -651,81 +919,107 @@ jobs:
                       yy += 7
                   }
                   if (bright == 0) {
-                      post("WAIT", "ЧЁРНЫЙ КАДР: приложение блокирует запись")
+                      problem("ЧЁРНЫЙ КАДР: приложение блокирует запись")
                       return
                   }
 
-                  // колонки: 0 нет, 1 красная, 2 зелёная
-                  val col = IntArray(w)
-                  for (xi in 0 until w) {
-                      var red = 0
-                      var green = 0
-                      for (y in y0 until y1) {
-                          when (px(x0 + xi, y)) {
-                              1 -> red++
-                              2 -> green++
-                          }
+                  // карта цветов области: 0 нет, 1 красная, 2 зелёная, +4 яркий цвет
+                  val cm = ByteArray(w * h)
+                  for (y in 0 until h) {
+                      var i = (y0 + y) * stride + x0 * 4
+                      val rowBase = y * w
+                      for (x in 0 until w) {
+                          cm[rowBase + x] = cls(ch(i), ch(i + 1), ch(i + 2)).toByte()
+                          i += 4
                       }
-                      col[xi] = if (red + green >= 2) (if (green >= red) 2 else 1) else 0
                   }
-
-                  // свечи = группы соседних колонок одного цвета
-                  val candles = ArrayList<Cd>()
-                  val maxW = max(40, w / 8)
-                  var xi = 0
-                  while (xi < w) {
-                      if (col[xi] == 0) { xi++; continue }
-                      val c = col[xi]
-                      var e = xi
-                      while (e + 1 < w && col[e + 1] == c) e++
-                      val gw = e - xi + 1
-                      if (gw <= maxW) {
-                          val rows = IntArray(h)
-                          var mxRow = 0
-                          for (ry in 0 until h) {
-                              var n = 0
-                              for (gx in xi..e) if (px(x0 + gx, y0 + ry) == c) n++
-                              rows[ry] = n
-                              if (n > mxRow) mxRow = n
-                          }
-                          if (mxRow >= 1) {
-                              val thr = if (gw < 3) 1 else min(mxRow, max(2, mxRow / 2))
-                              var top = -1
-                              var bot = -1
-                              for (ry in 0 until h) if (rows[ry] >= thr) { if (top < 0) top = ry; bot = ry }
-                              if (top >= 0) {
-                                  val up = c == 2
-                                  candles.add(Cd(up, if (up) top else bot))
-                              }
-                          }
-                      }
-                      xi = e + 1
-                  }
+                  var candles = detect(cm, w, h, 5)
+                  if (candles.size < 8) candles = detect(cm, w, h, 3)
                   val list = if (candles.size > 70) candles.subList(candles.size - 70, candles.size) else candles
-                  if (list.size < 8) {
-                      post("WAIT", "свечей " + list.size + " (нужно 8+): нажмите ▢ и выделите график")
+                  val n = list.size
+                  if (n < 8) {
+                      problem("свечей " + n + " (нужно 8+): нажмите ▢ и выделите график")
                       return
                   }
+                  problem = null
 
                   val prices = list.map { (h - it.closeY).toDouble() }
                   val r = rsi(prices)
                   val macd = ema(prices, 5) - ema(prices, 12)
-                  val last = list.last()
+                  val last = list[n - 1]
+                  val prev = list[n - 2]
                   val up5 = list.takeLast(5).fold(0) { s, c -> s + if (c.up) 1 else -1 }
-                  var streak = 1
-                  var si = list.size - 2
-                  while (si >= 0 && list[si].up == last.up) { streak++; si-- }
-                  fun b(x: Boolean) = if (x) 1 else 0
-                  val call = b(r < 38) + b(macd > 0) + b(up5 > 1) + b(last.up)
-                  val put = b(r > 62) + b(macd < 0) + b(up5 < -1) + b(!last.up)
-                  val raw = if (call >= 3 && call > put) "CALL" else if (put >= 3 && put > call) "PUT" else "WAIT"
 
-                  // подтверждение: сигнал должен повториться в двух кадрах подряд
-                  if (raw == pendSig) pendCnt++ else { pendSig = raw; pendCnt = 1 }
-                  val sig = if (pendCnt >= 2) raw else lastSig
-                  val info = "RSI " + r.roundToInt() + " · " + call + ":" + put + " · " +
-                      (if (last.up) "▲" else "▼") + streak + " · св." + list.size
-                  post(sig, info)
+                  // уровни слева: пики и впадины (по теням), последние 4 свечи не считаются
+                  val med = list.map { it.lo - it.hi }.sorted()[n / 2]
+                  val tol = max(5, (med * 0.25f).toInt())
+                  val minW = max(4, (med * 0.2f).toInt())
+                  val swH = ArrayList<Int>()
+                  val swL = ArrayList<Int>()
+                  for (i in 2..(n - 5)) {
+                      var isH = true
+                      var isL = true
+                      for (k in -2..2) {
+                          if (k == 0) continue
+                          if (list[i + k].hi < list[i].hi) isH = false
+                          if (list[i + k].lo > list[i].lo) isL = false
+                      }
+                      if (isH) swH.add(list[i].hi)
+                      if (isL) swL.add(list[i].lo)
+                  }
+                  val supHits = max(swL.count { abs(it - last.lo) <= tol }, swL.count { abs(it - prev.lo) <= tol })
+                  val resHits = max(swH.count { abs(it - last.hi) <= tol }, swH.count { abs(it - prev.hi) <= tol })
+                  val supPts = if (supHits == 0) 0 else if (supHits == 1) 2 else 3
+                  val resPts = if (resHits == 0) 0 else if (resHits == 1) 2 else 3
+                  val wickBull = if (bullRej(last, minW) || bullRej(prev, minW)) 1 else 0
+                  val wickBear = if (bearRej(last, minW) || bearRej(prev, minW)) 1 else 0
+
+                  fun b(x: Boolean) = if (x) 1 else 0
+                  val call = supPts + wickBull + b(r < 38) + b(macd > 0) + b(up5 > 1) + b(last.up)
+                  val put = resPts + wickBear + b(r > 62) + b(macd < 0) + b(up5 < -1) + b(!last.up)
+                  val thr = prefs.getInt("thr", 4)
+                  val raw = if (call >= thr && call >= put + 2) "CALL" else if (put >= thr && put >= call + 2) "PUT" else "WAIT"
+
+                  val sb = StringBuilder("RSI ").append(r.roundToInt()).append(" · ").append(call).append(":").append(put)
+                  if (supHits > 0) sb.append(" · опора×").append(supHits)
+                  if (resHits > 0) sb.append(" · сопрот.×").append(resHits)
+                  if (wickBull == 1) sb.append(" · ниж.тень")
+                  if (wickBear == 1) sb.append(" · верх.тень")
+                  sb.append(" · св.").append(n)
+                  val info = sb.toString()
+                  val feat = r.roundToInt().toString() + ";" + call + ";" + put + ";" + supHits + ";" + resHits + ";" + wickBull + ";" + wickBear
+
+                  val now = System.currentTimeMillis()
+                  val minute = now / 60000
+                  val sec = ((now / 1000) % 60).toInt()
+                  val lockSec = prefs.getInt("lock", 10)
+                  val lockFrom = 60 - lockSec
+
+                  // 1) итог прошлой сделки: через минуту после входа
+                  val pt = pending
+                  if (pt != null) {
+                      if (minute == pt.minute + 1 && sec >= lockFrom) {
+                          evaluate(pt, list)
+                          pending = null
+                      } else if (minute > pt.minute + 1) {
+                          pending = null
+                      }
+                  }
+
+                  // 2) живой наклон
+                  liveSig = raw
+
+                  // 3) фиксация сигнала за lockSec секунд до конца свечи
+                  if (sec >= lockFrom && (lockedMinute != minute || (lockedSig == "WAIT" && raw != "WAIT"))) {
+                      lockedMinute = minute
+                      lockedSig = raw
+                      lockedInfo = info
+                      if (raw != "WAIT") {
+                          pending = Trade(minute, raw, feat)
+                          ui.post { alert(raw) }
+                      }
+                  }
+                  ui.post { render() }
               }
 
               override fun onDestroy() {
@@ -743,7 +1037,7 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_6
+          EOF_7
       - name: Build APK
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Rename APK
