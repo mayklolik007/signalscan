@@ -63,8 +63,8 @@ jobs:
                   applicationId 'app.signalscan'
                   minSdk 26
                   targetSdk 34
-                  versionCode 4
-                  versionName '1.3'
+                  versionCode 6
+                  versionName '1.5'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -78,7 +78,7 @@ jobs:
           mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'EOF_4'
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <manifest xmlns:android="http://schemas.android.com/res/android">
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -176,8 +176,8 @@ jobs:
                       root.addView(sb)
                   }
 
-                  root.addView(label("Signal Scan 1.3", 28f, "#5CA7A7", true))
-                  root.addView(label("Свечи 1 мин + анализ M5: вершины и впадины, линии и каналы, тени, сигнал за N секунд до конца свечи, журнал каждой минуты", 14f, "#8A9BAE"))
+                  root.addView(label("Signal Scan 1.5", 28f, "#5CA7A7", true))
+                  root.addView(label("Свечи 1 мин + M5: полоса точки входа и цвет итога до конца таймера, счёт +W-L, уровни, линии, журнал", 14f, "#8A9BAE"))
                   status = label("", 14f, "#E6F0F9")
                   root.addView(status)
                   root.addView(button("1. Разрешить окно поверх приложений", "#20314B", "#E6F0F9") {
@@ -205,6 +205,12 @@ jobs:
                   drawBox.isChecked = prefs.getBoolean("draw", true)
                   drawBox.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("draw", on).apply() }
                   root.addView(drawBox)
+                  val markerBox = CheckBox(this)
+                  markerBox.text = "Показывать полосу точки входа и цвет итога до конца таймера"
+                  markerBox.setTextColor(Color.parseColor("#E6F0F9"))
+                  markerBox.isChecked = prefs.getBoolean("marker", true)
+                  markerBox.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("marker", on).apply() }
+                  root.addView(markerBox)
 
                   root.addView(label("\nЖурнал", 18f, "#5CA7A7", true))
                   stats = label("", 14f, "#E6F0F9")
@@ -225,11 +231,10 @@ jobs:
                       label(
                           "\nКак пользоваться:\n" +
                               "1) Нажмите «Запустить анализ» и разрешите запись экрана («Весь экран»).\n" +
-                              "2) Откройте Pocket Option, график 1 мин.\n" +
+                              "2) Откройте график 1 мин (включая OTC), пару вручную менять в боте не нужно.\n" +
                               "3) Слева кнопки: ▢ выделить область графика (свечи, без шкалы цены), ■ стоп.\n" +
-                              "4) До сигнала панель пишет ЖДИ и секунды. За N секунд до конца свечи появляется решение: ▲ ВВЕРХ / ▼ ВНИЗ / ● ЖДИ.\n" +
-                              "5) Каждая минута пишется в журнал (и «ЖДИ» тоже), результат считается автоматически.\n" +
-                              "6) Строка M5: тренд пятиминутки, риск разворота и секунды до закрытия M5 (считается по тем же свечам на экране).\n\n" +
+                              "4) При сигнале на уровне входа появляется полоса: жёлтая пока идёт таймер, зелёная при плюсе (+1), красная при минусе (-1).\n" +
+                              "5) Сверху выводится счёт в виде +W-L (например +17-10).\n\n" +
                               "«ЧЁРНЫЙ КАДР» — приложение блокирует запись экрана, откройте график в браузере.",
                           14f, "#B9C7D7"
                       )
@@ -254,8 +259,8 @@ jobs:
                   val total = s[0] + s[1]
                   val rate = if (total > 0) (100 * s[0] / total).toString() + "%" else "—"
                   val sb = StringBuilder()
-                  sb.append("Плюсов: ").append(s[0]).append("   Минусов: ").append(s[1])
-                      .append("   Ничьих: ").append(s[2]).append("\nПроцент плюсов: ").append(rate)
+                  sb.append("Счёт: +").append(s[0]).append("-").append(s[1])
+                      .append(" (ничьих: ").append(s[2]).append(")\nПроцент плюсов: ").append(rate)
                   val all = Journal.lines(this)
                   val sigs = all.filter { it.split(";").getOrNull(1).let { x -> x == "CALL" || x == "PUT" } }
                   sb.append("\nЗаписано минут: ").append(all.size).append(" (сигналов: ").append(sigs.size).append(")")
@@ -266,7 +271,7 @@ jobs:
                       if (p.size >= 3) {
                           val t = p[0].substringAfter(' ')
                           val sg = if (p[1] == "CALL") "▲ ВВЕРХ" else "▼ ВНИЗ"
-                          val r = when (p.last()) { "W" -> "✓ плюс"; "L" -> "✗ минус"; else -> "= ничья" }
+                          val r = when (p.last()) { "W" -> "✓ +1"; "L" -> "✗ -1"; else -> "= 0" }
                           sb.append("\n").append(t).append("  ").append(sg).append("  ").append(r)
                       }
                   }
@@ -387,14 +392,14 @@ jobs:
               val levels: List<IntArray>,
               val lines: List<Line>,
               val swings: List<Swing>,
-              val m5: M5
+              val m5: M5,
+              val entryY: Int
           )
 
           private class Ev(val pts: Int, val label: String)
 
           object Analyzer {
 
-              // 0 нет, 1 красная, 2 зелёная, +4 яркий цвет
               fun cls(r: Int, g: Int, b: Int): Int {
                   val mx = max(r, max(g, b))
                   val mn = min(r, min(g, b))
@@ -440,7 +445,6 @@ jobs:
                   var n = 1
               }
 
-              // свечи: сначала тела по ярким цветам, потом тени по обычным
               fun detect(cm: ByteArray, w: Int, h: Int, minBody: Int): ArrayList<Cd> {
                   val all = ArrayList<Bd>()
                   val active = ArrayList<Bd>()
@@ -512,7 +516,6 @@ jobs:
                   return out
               }
 
-              // выраженные вершины и впадины: окно k свечей с каждой стороны + заметность над соседями
               private fun swings(list: List<Cd>, k: Int, prom: Int): List<Swing> {
                   val n = list.size
                   val raw = ArrayList<Swing>()
@@ -534,7 +537,6 @@ jobs:
                       if (isH && (sumH / cnt - c.hi) >= prom) raw.add(Swing(i, c.x, c.hi, true))
                       if (isL && (c.lo - sumL / cnt) >= prom) raw.add(Swing(i, c.x, c.lo, false))
                   }
-                  // близкие вершины одного типа (плато) объединяем в более экстремальную
                   val out = ArrayList<Swing>()
                   for (s in raw) {
                       var idx = -1
@@ -551,7 +553,6 @@ jobs:
                   return out
               }
 
-              // наклонная линия по двум соседним вершинам/впадинам, без пробоев свечами между ними
               private fun buildLine(sw: List<Swing>, list: List<Cd>, support: Boolean, tol: Int, med: Int, dx: Int): Line? {
                   val pts = sw.filter { it.idx >= list.size - 50 }.takeLast(6)
                   var best: Line? = null
@@ -585,8 +586,6 @@ jobs:
                   return best
               }
 
-
-              // пятиминутка из минутных свечей на экране: свеча i от правого края = минута (minute - k)
               private fun m5(list: List<Cd>, minute: Long, h: Int): M5 {
                   val n = list.size
                   val bs = ArrayList<B5>()
@@ -645,7 +644,6 @@ jobs:
                   return M5(trend, risk, bs.size)
               }
 
-              // новая свеча появилась: прошлые свечи справа сместились на одну позицию (график едет или дописывается)
               fun shiftEvent(prev: List<Cd>, cur: List<Cd>): Boolean {
                   if (prev.size < 10 || cur.size < 10) return false
                   fun same(a: Cd, b: Cd) = a.up == b.up && abs(a.hi - b.hi) <= 4 && abs(a.lo - b.lo) <= 4 &&
@@ -660,7 +658,6 @@ jobs:
                   return m1 >= 5 && m0 <= 2
               }
 
-              // сдвиг часов телефона относительно графика: медиана самой плотной группы событий (не менее 3 в пределах 2 с)
               fun syncOffset(offs: List<Long>): Long? {
                   var best: List<Long> = emptyList()
                   for (o in offs) {
@@ -678,7 +675,7 @@ jobs:
                   val n = list.size
                   if (n < 8) {
                       return Result(false, "свечей " + n + " (нужно 8+): нажмите ▢ и выделите график", n, "WAIT", 0, 0, "", "",
-                          list, emptyList(), emptyList(), emptyList(), M5(0, 0, 0))
+                          list, emptyList(), emptyList(), emptyList(), M5(0, 0, 0), 0)
                   }
                   val last = list[n - 1]
                   val prev = list[n - 2]
@@ -694,13 +691,11 @@ jobs:
                   val macd = ema(prices, 5) - ema(prices, 12)
                   val up5 = list.takeLast(5).fold(0) { s, c -> s + if (c.up) 1 else -1 }
 
-                  // 1) вершины и впадины (окно 3 свечи, при нехватке 2)
                   var sw = swings(list, 3, prom)
                   if (sw.count { it.high } < 2 || sw.count { !it.high } < 2) sw = swings(list, 2, prom)
                   val swH = sw.filter { it.high }
                   val swL = sw.filter { !it.high }
 
-                  // 2) горизонтальные уровни: кластеры вершин и впадин по цене
                   val ys = sw.map { it.y }.sorted()
                   val levels = ArrayList<IntArray>()
                   var qi = 0
@@ -712,7 +707,6 @@ jobs:
                       qi = qj + 1
                   }
 
-                  // 3) наклонные линии: опора по впадинам, сопротивление по вершинам
                   val lines = ArrayList<Line>()
                   buildLine(swL, list, true, tol, med, dx)?.let { lines.add(it) }
                   buildLine(swH, list, false, tol, med, dx)?.let { lines.add(it) }
@@ -720,7 +714,6 @@ jobs:
                       abs((lines[0].y2 - lines[0].y1).toDouble() / max(1, lines[0].x2 - lines[0].x1) -
                           (lines[1].y2 - lines[1].y1).toDouble() / max(1, lines[1].x2 - lines[1].x1)) * dx <= med * 0.15
 
-                  // 4) реакция последних свечей на уровни и линии
                   val cands = arrayOf(last, prev)
                   fun supBounce(yl: (Cd) -> Double): Boolean {
                       if (last.closeY > yl(last) + tol) return false
@@ -762,7 +755,6 @@ jobs:
                       }
                   }
 
-                  // 5) двойное дно (W) и двойная вершина (M)
                   var dbl = 0
                   var dblBull = 0
                   var dblBear = 0
@@ -783,7 +775,6 @@ jobs:
                   pairOf(swL, false)?.let { yL -> if (supBounce { _: Cd -> yL }) { dblBull = 1; dbl = 1 } }
                   pairOf(swH, true)?.let { yL -> if (resReject { _: Cd -> yL }) { dblBear = 1; dbl = 2 } }
 
-                  // 6) свечной контекст: тени, доджи, импульс
                   fun body(c: Cd) = c.bb - c.bt + 1
                   fun range(c: Cd) = c.lo - c.hi + 1
                   fun bullRej(c: Cd): Boolean {
@@ -836,7 +827,6 @@ jobs:
                   val feat = r.roundToInt().toString() + ";" + call + ";" + put + ";" + supCnt + ";" + resCnt + ";" +
                       wickBull + ";" + wickBear + ";" + lineEv + ";" + dbl + ";" + (if (momUp || momDn) 1 else 0) + ";" + m5r.trend + ";" + m5r.risk
 
-                  // уровни для показа: самые сильные и ближайшие к цене
                   val show = levels.filter { it[1] >= 2 }.sortedBy { abs(it[0] - last.closeY) }.take(5).toMutableList()
                   if (show.size < 2) {
                       for (lv in levels.sortedBy { abs(it[0] - last.closeY) }) {
@@ -844,7 +834,7 @@ jobs:
                           if (show.none { it === lv }) show.add(lv)
                       }
                   }
-                  return Result(true, "", n, raw, call, put, sb.toString(), feat, list, show, lines, sw, m5r)
+                  return Result(true, "", n, raw, call, put, sb.toString(), feat, list, show, lines, sw, m5r, last.closeY)
               }
           }
           EOF_7
@@ -863,6 +853,7 @@ jobs:
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.PixelFormat
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
@@ -891,11 +882,32 @@ jobs:
           import kotlin.math.abs
           import kotlin.math.max
           import kotlin.math.min
-          import kotlin.math.roundToInt
 
           class Trade(val minute: Long, val sig: String, val feat: String)
 
-          class Ov(val iw: Int, val ih: Int, val x0: Int, val y0: Int, val w: Int, val levels: List<IntArray>, val lines: List<Line>)
+          // state: "ACTIVE" (жёлтый пока идёт таймер), "W" (зелёный — верно), "L" (красный — неверно), "T" (серый — ничья)
+          class EntryMarker(
+              val iw: Int,
+              val ih: Int,
+              val x0: Int,
+              val y0: Int,
+              val w: Int,
+              val entryY: Int,
+              val sig: String,
+              val expiresAtMs: Long,
+              var state: String = "ACTIVE"
+          )
+
+          class Ov(
+              val iw: Int,
+              val ih: Int,
+              val x0: Int,
+              val y0: Int,
+              val w: Int,
+              val levels: List<IntArray>,
+              val lines: List<Line>,
+              val marker: EntryMarker?
+          )
 
           class FrameView(ctx: Context, private val prefs: SharedPreferences, private val onDone: () -> Unit) : View(ctx) {
               @Volatile var selecting = false
@@ -927,10 +939,24 @@ jobs:
                   strokeWidth = 2f
                   color = Color.parseColor("#E040FB")
               }
+              private val entryBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 8f
+              }
+              private val entryFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.FILL
+              }
               private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                   color = Color.WHITE
                   textSize = 40f
                   textAlign = Paint.Align.CENTER
+              }
+
+              private fun markerColor(state: String): Int = when (state) {
+                  "W" -> Color.parseColor("#00E676")      // зелёный — бот прав (+1)
+                  "L" -> Color.parseColor("#FF5252")      // красный — бот ошибся (-1)
+                  "T" -> Color.parseColor("#B0BEC5")      // серый — ничья
+                  else -> Color.parseColor("#FFD740")     // жёлтый — таймер идёт
               }
 
               override fun onDraw(c: Canvas) {
@@ -948,19 +974,45 @@ jobs:
                       val b = prefs.getFloat("b", 0.62f) * h
                       c.drawRect(l - 6, t - 6, r + 6, b + 6, line)
                       val o = ov
-                      if (o != null && prefs.getBoolean("draw", true)) {
+                      if (o != null) {
                           val sx = w / o.iw
                           val sy = h / o.ih
-                          for (lv in o.levels) {
-                              val y = (o.y0 + lv[0]) * sy
-                              c.drawLine(o.x0 * sx, y, (o.x0 + o.w) * sx, y, lvPaint)
+                          if (prefs.getBoolean("draw", true)) {
+                              for (lv in o.levels) {
+                                  val y = (o.y0 + lv[0]) * sy
+                                  c.drawLine(o.x0 * sx, y, (o.x0 + o.w) * sx, y, lvPaint)
+                              }
+                              for (ln in o.lines) {
+                                  val xa = (o.x0 + ln.x1) * sx
+                                  val ya = (o.y0 + ln.y1) * sy
+                                  val xb = (o.x0 + o.w) * sx
+                                  val yb = (o.y0 + ln.yAt(o.w).toFloat()) * sy
+                                  c.drawLine(xa, ya, xb, yb, if (ln.support) supPaint else resPaint)
+                              }
                           }
-                          for (ln in o.lines) {
-                              val xa = (o.x0 + ln.x1) * sx
-                              val ya = (o.y0 + ln.y1) * sy
-                              val xb = (o.x0 + o.w) * sx
-                              val yb = (o.y0 + ln.yAt(o.w).toFloat()) * sy
-                              c.drawLine(xa, ya, xb, yb, if (ln.support) supPaint else resPaint)
+                          val m = o.marker
+                          val now = System.currentTimeMillis()
+                          if (m != null && prefs.getBoolean("marker", true) && now <= m.expiresAtMs) {
+                              val col = markerColor(m.state)
+                              entryBandPaint.color = col
+                              entryFillPaint.color = col
+                              val leftX = o.x0 * sx
+                              val rightX = (o.x0 + o.w) * sx
+                              val yPos = (o.y0 + m.entryY) * sy
+                              c.drawLine(leftX, yPos, rightX, yPos, entryBandPaint)
+                              val sz = 22f
+                              val path = Path()
+                              if (m.sig == "CALL") {
+                                  path.moveTo(rightX - sz, yPos + sz)
+                                  path.lineTo(rightX, yPos - sz)
+                                  path.lineTo(rightX + sz, yPos + sz)
+                              } else {
+                                  path.moveTo(rightX - sz, yPos - sz)
+                                  path.lineTo(rightX, yPos + sz)
+                                  path.lineTo(rightX + sz, yPos - sz)
+                              }
+                              path.close()
+                              c.drawPath(path, entryFillPaint)
                           }
                       }
                   }
@@ -1021,6 +1073,14 @@ jobs:
               private var statText: TextView? = null
               private var running = false
               private var pending: Trade? = null
+              @Volatile private var activeMarker: EntryMarker? = null
+              @Volatile private var lastLevels: List<IntArray> = emptyList()
+              @Volatile private var lastLines: List<Line> = emptyList()
+              @Volatile private var lastScreenW = 1080
+              @Volatile private var lastScreenH = 1920
+              @Volatile private var lastCropX0 = 0
+              @Volatile private var lastCropY0 = 0
+              @Volatile private var lastCropW = 0
               @Volatile private var problem: String? = "запуск…"
               @Volatile private var liveSig = "WAIT"
               @Volatile private var lockedMinute = -1L
@@ -1107,7 +1167,6 @@ jobs:
                   r.setOnImageAvailableListener({ rd -> onFrame(rd) }, bg)
               }
 
-              // ---------- Overlays ----------
               private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
               private fun buildOverlays() {
@@ -1115,7 +1174,6 @@ jobs:
                   val dm = DisplayMetrics()
                   wm!!.defaultDisplay.getRealMetrics(dm)
 
-                  // 1) рамка области анализа (на весь экран, не перехватывает касания)
                   val fv = FrameView(this, prefs) { setFrameTouchable(false) }
                   val flp = WindowManager.LayoutParams(
                       dm.widthPixels, dm.heightPixels, overlayType(),
@@ -1128,7 +1186,7 @@ jobs:
                   flp.gravity = Gravity.TOP or Gravity.START
                   flp.x = 0
                   flp.y = 0
-                  flp.alpha = 0.79f
+                  flp.alpha = 0.88f
                   if (Build.VERSION.SDK_INT >= 28) {
                       flp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                   }
@@ -1136,7 +1194,6 @@ jobs:
                   frame = fv
                   frameLp = flp
 
-                  // 2) панель сигнала сверху
                   val box = LinearLayout(this)
                   box.orientation = LinearLayout.VERTICAL
                   box.gravity = Gravity.CENTER
@@ -1187,7 +1244,6 @@ jobs:
                   sigText = st
                   infoText = it
 
-                  // 3) кнопки слева: ▢ выбрать область, ■ стоп
                   val bar = LinearLayout(this)
                   bar.orientation = LinearLayout.VERTICAL
                   bar.addView(chip("▢", d) { startSelect() })
@@ -1235,9 +1291,23 @@ jobs:
                   setFrameTouchable(true)
               }
 
+              private fun pushOverlay() {
+                  val m = activeMarker
+                  val currentM = if (m != null && System.currentTimeMillis() <= m.expiresAtMs) m else {
+                      activeMarker = null
+                      null
+                  }
+                  val ov = Ov(lastScreenW, lastScreenH, lastCropX0, lastCropY0, lastCropW, lastLevels, lastLines, currentM)
+                  ui.post {
+                      frame?.ov = ov
+                      frame?.invalidate()
+                  }
+              }
+
               private val tick = object : Runnable {
                   override fun run() {
                       render()
+                      pushOverlay()
                       ui.postDelayed(this, 1000)
                   }
               }
@@ -1250,7 +1320,6 @@ jobs:
 
               private fun brokerNow(): Long = System.currentTimeMillis() + offsetMs()
 
-              // новая свеча на графике = граница минуты у брокера
               private fun onCandleEvent(tDev: Long) {
                   val phase = (((tDev - 400) % 60000) + 60000) % 60000
                   var off = -phase
@@ -1292,8 +1361,9 @@ jobs:
                   infoText?.text = line
                   val total = wins + losses
                   val rate = if (total > 0) " (" + (100 * wins / total) + "%)" else ""
+                  val tiePart = if (ties > 0) " =" + ties else ""
                   val syncTxt = if (!prefs.getBoolean("autosync", true)) "ручн." else if (autoOff != null) "авто" else "калибровка"
-                  statText?.text = (if (lastResult.isNotEmpty()) lastResult + " · " else "") + "✓" + wins + " ✗" + losses + rate + " · таймер: " + syncTxt
+                  statText?.text = (if (lastResult.isNotEmpty()) lastResult + " · " else "") + "+" + wins + "-" + losses + tiePart + rate + " · " + syncTxt
                   val cnt = m5Cnt
                   val tr = m5Trend
                   val m5left = 300 - ((now % 300000L) / 1000L).toInt()
@@ -1318,7 +1388,6 @@ jobs:
                   } catch (e: Exception) { }
               }
 
-              // ---------- Analysis ----------
               private fun onFrame(rd: ImageReader) {
                   val img = try { rd.acquireLatestImage() } catch (e: Exception) { null } ?: return
                   try {
@@ -1339,20 +1408,21 @@ jobs:
                   ui.post { render() }
               }
 
-              private fun evaluate(t: Trade, list: List<Cd>) {
-                  if (list.size < 2) return
+              private fun evaluate(t: Trade, list: List<Cd>): String {
+                  if (list.size < 2) return "-"
                   val cur = list[list.size - 1].closeY
                   val prev = list[list.size - 2].closeY
                   val diff = prev - cur // > 0: цена выросла (y на экране меньше)
                   val dir = if (abs(diff) < 2) "F" else if (diff > 0) "U" else "D"
                   val res = if (t.sig == "WAIT") "-" else if (dir == "F") "T" else if ((t.sig == "CALL") == (dir == "U")) "W" else "L"
                   when (res) {
-                      "W" -> { wins++; lastResult = "✓ плюс" }
-                      "L" -> { losses++; lastResult = "✗ минус" }
-                      "T" -> { ties++; lastResult = "= ничья" }
+                      "W" -> { wins++; lastResult = "✓ +1" }
+                      "L" -> { losses++; lastResult = "✗ -1" }
+                      "T" -> { ties++; lastResult = "= 0" }
                   }
                   val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(t.minute * 60000))
                   Journal.add(this, stamp + ";" + t.sig + ";" + t.feat + ";" + dir + ";" + res)
+                  return res
               }
 
               private fun analyze(buf: java.nio.ByteBuffer, stride: Int, iw: Int, ih: Int) {
@@ -1368,7 +1438,6 @@ jobs:
                   }
                   fun ch(i: Int) = buf.get(i).toInt() and 255
 
-                  // чёрный кадр = приложение запретило запись экрана
                   var bright = 0
                   var yy = y0
                   while (yy < y1) {
@@ -1385,7 +1454,6 @@ jobs:
                       return
                   }
 
-                  // карта цветов области: 0 нет, 1 красная, 2 зелёная, +4 яркий цвет
                   val cm = ByteArray(w * h)
                   for (y in 0 until h) {
                       var i = (y0 + y) * stride + x0 * 4
@@ -1421,11 +1489,12 @@ jobs:
                   val lockSec = prefs.getInt("lock", 10)
                   val lockFrom = 60 - lockSec
 
-                  // 1) итог прошлой сделки: через минуту после входа
+                  // 1) итог прошлой сделки: через минуту после входа + перекраска полосы
                   val pt = pending
                   if (pt != null) {
                       if (minute == pt.minute + 1 && sec >= lockFrom) {
-                          evaluate(pt, list)
+                          val rCode = evaluate(pt, list)
+                          activeMarker?.state = rCode
                           pending = null
                       } else if (minute > pt.minute + 1) {
                           pending = null
@@ -1435,23 +1504,32 @@ jobs:
                   // 2) живой наклон
                   liveSig = raw
 
-                  // 3) фиксация сигнала за lockSec секунд до конца свечи
+                  // 3) фиксация сигнала за lockSec секунд до конца свечи + полоса точки входа до конца таймера
                   if (sec >= lockFrom && (lockedMinute != minute || (lockedSig == "WAIT" && raw != "WAIT"))) {
                       lockedMinute = minute
                       lockedSig = raw
                       lockedInfo = info
                       pending = Trade(minute, raw, feat)
-                      if (raw != "WAIT") ui.post { alert(raw) }
+                      if (raw != "WAIT") {
+                          val expires = System.currentTimeMillis() + (leftSecondsToNextCandle(sec) + 60) * 1000L
+                          activeMarker = EntryMarker(iw, ih, x0, y0, w, res.entryY, raw, expires, "ACTIVE")
+                          ui.post { alert(raw) }
+                      }
                   }
 
-                  // 4) найденные уровни и линии - на экран
-                  val ov = Ov(iw, ih, x0, y0, w, res.levels, res.lines)
-                  ui.post {
-                      frame?.ov = ov
-                      frame?.invalidate()
-                      render()
-                  }
+                  lastScreenW = iw
+                  lastScreenH = ih
+                  lastCropX0 = x0
+                  lastCropY0 = y0
+                  lastCropW = w
+                  lastLevels = res.levels
+                  lastLines = res.lines
+
+                  pushOverlay()
+                  ui.post { render() }
               }
+
+              private fun leftSecondsToNextCandle(sec: Int): Int = max(1, 60 - sec)
 
               override fun onDestroy() {
                   running = false
