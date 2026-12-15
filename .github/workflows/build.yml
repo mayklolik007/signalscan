@@ -38,18 +38,18 @@ jobs:
           }
           rootProject.name = "SignalScan"
           include ':app'
-          EOF_0
+EOF_0
           cat > build.gradle <<'EOF_1'
           plugins {
               id 'com.android.application' version '8.5.2' apply false
               id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
           }
-          EOF_1
+EOF_1
           cat > gradle.properties <<'EOF_2'
           org.gradle.jvmargs=-Xmx2g
           android.useAndroidX=false
           kotlin.code.style=official
-          EOF_2
+EOF_2
           mkdir -p app
           cat > app/build.gradle <<'EOF_3'
           plugins {
@@ -74,7 +74,7 @@ jobs:
                   jvmTarget = '17'
               }
           }
-          EOF_3
+EOF_3
           mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'EOF_4'
           <?xml version="1.0" encoding="utf-8"?>
@@ -100,7 +100,7 @@ jobs:
                       android:foregroundServiceType="mediaProjection" />
               </application>
           </manifest>
-          EOF_4
+EOF_4
           mkdir -p app/src/main/java/app/signalscan
           cat > app/src/main/java/app/signalscan/MainActivity.kt <<'EOF_5'
           package app.signalscan
@@ -312,7 +312,7 @@ jobs:
                   }
               }
           }
-          EOF_5
+EOF_5
           mkdir -p app/src/main/java/app/signalscan
           cat > app/src/main/java/app/signalscan/Journal.kt <<'EOF_6'
           package app.signalscan
@@ -353,7 +353,7 @@ jobs:
 
               const val HEADER = "время;сигнал;rsi;баллы_вверх;баллы_вниз;опора;сопротивление;нижняя_тень;верхняя_тень;линия;двойная;импульс;м5_тренд;м5_разворот;ход;итог"
           }
-          EOF_6
+EOF_6
           mkdir -p app/src/main/java/app/signalscan
           cat > app/src/main/java/app/signalscan/Analyzer.kt <<'EOF_7'
           package app.signalscan
@@ -837,7 +837,7 @@ jobs:
                   return Result(true, "", n, raw, call, put, sb.toString(), feat, list, show, lines, sw, m5r, last.closeY)
               }
           }
-          EOF_7
+EOF_7
           mkdir -p app/src/main/java/app/signalscan
           cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_8'
           package app.signalscan
@@ -1412,7 +1412,7 @@ jobs:
                   if (list.size < 2) return "-"
                   val cur = list[list.size - 1].closeY
                   val prev = list[list.size - 2].closeY
-                  val diff = prev - cur // > 0: цена выросла (y на экране меньше)
+                  val diff = prev - cur
                   val dir = if (abs(diff) < 2) "F" else if (diff > 0) "U" else "D"
                   val res = if (t.sig == "WAIT") "-" else if (dir == "F") "T" else if ((t.sig == "CALL") == (dir == "U")) "W" else "L"
                   when (res) {
@@ -1489,7 +1489,6 @@ jobs:
                   val lockSec = prefs.getInt("lock", 10)
                   val lockFrom = 60 - lockSec
 
-                  // 1) итог прошлой сделки: через минуту после входа + перекраска полосы
                   val pt = pending
                   if (pt != null) {
                       if (minute == pt.minute + 1 && sec >= lockFrom) {
@@ -1501,10 +1500,8 @@ jobs:
                       }
                   }
 
-                  // 2) живой наклон
                   liveSig = raw
 
-                  // 3) фиксация сигнала за lockSec секунд до конца свечи + полоса точки входа до конца таймера
                   if (sec >= lockFrom && (lockedMinute != minute || (lockedSig == "WAIT" && raw != "WAIT"))) {
                       lockedMinute = minute
                       lockedSig = raw
@@ -1546,7 +1543,7 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_8
+EOF_8
       - name: Build APK
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Rename APK
