@@ -63,8 +63,8 @@ jobs:
                   applicationId 'app.signalscan'
                   minSdk 26
                   targetSdk 34
-                  versionCode 5
-                  versionName '1.4'
+                  versionCode 6
+                  versionName '1.5'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -176,8 +176,8 @@ jobs:
                       root.addView(sb)
                   }
 
-                  root.addView(label("Signal Scan 1.4", 28f, "#5CA7A7", true))
-                  root.addView(label("Свечи 1 мин + анализ M5: вершины и впадины, линии и каналы, тени, сигнал за N секунд до конца свечи, журнал каждой минуты", 14f, "#8A9BAE"))
+                  root.addView(label("Signal Scan 1.5", 28f, "#5CA7A7", true))
+                  root.addView(label("Сигналы на M1, M5 и другие таймфреймы как контекст: вершины и впадины, линии и каналы, тени, сигнал за N секунд до конца свечи, журнал каждой минуты", 14f, "#8A9BAE"))
                   status = label("", 14f, "#E6F0F9")
                   root.addView(status)
                   root.addView(button("1. Разрешить окно поверх приложений", "#20314B", "#E6F0F9") {
@@ -193,6 +193,13 @@ jobs:
                   seek("Минимум баллов для сигнала (меньше = чаще сигналы)", "thr", 3, 7, 5)
                   seek("Сигнал за сколько секунд до конца свечи", "lock", 5, 20, 10)
                   seek("Подстройка таймера, сек (если счёт не совпадает с брокером)", "sync", -30, 30, 0)
+                  seek("Максимум перекрытий (минусов подряд после входа)", "cov", 0, 3, 2)
+                  val tfBox = CheckBox(this)
+                  tfBox.text = "Определять таймфрейм по графику (сигналы только на M1)"
+                  tfBox.setTextColor(Color.parseColor("#E6F0F9"))
+                  tfBox.isChecked = prefs.getBoolean("autotf", true)
+                  tfBox.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("autotf", on).apply() }
+                  root.addView(tfBox)
                   val syncBox = CheckBox(this)
                   syncBox.text = "Авто-синхронизация таймера по смене свечи"
                   syncBox.setTextColor(Color.parseColor("#E6F0F9"))
@@ -230,7 +237,9 @@ jobs:
                               "   Когда бот даёт сигнал, на графике появляется линия входа со стрелкой (голубая = ВВЕРХ, оранжевая = ВНИЗ). Она держится до конца таймера, потом показывает ✓ плюс или ✗ минус.\n" +
                               "4) До сигнала панель пишет ЖДИ и секунды. За N секунд до конца свечи появляется решение: ▲ ВВЕРХ / ▼ ВНИЗ / ● ЖДИ.\n" +
                               "5) Каждая минута пишется в журнал (и «ЖДИ» тоже), результат считается автоматически.\n" +
-                              "6) Строка M5: тренд пятиминутки, риск разворота и секунды до закрытия M5 (считается по тем же свечам на экране).\n\n" +
+                              "6) Бот сам узнаёт таймфрейм по подписи M1/M5 на графике: на M1 даёт сигналы, на M5/M2/M3 только анализ (цвет свечи, тренд, разворот). Контекст M5 держится до конца этой пятиминутки.\n" +
+                              "7) Перекрытие: после минуса следующий сигнал помечается ПЕРЕКРЫТИЕ 1/2, затем 2/2. После третьего минуса подряд бот пишет СТОП. Кнопка ⟲ сбрасывает серию (также сбрасывается при смене пары).\n" +
+                              "8) Строка M5: тренд пятиминутки, риск разворота и секунды до закрытия M5 (считается по тем же свечам на экране).\n\n" +
                               "«ЧЁРНЫЙ КАДР» — приложение блокирует запись экрана, откройте график в браузере.",
                           14f, "#B9C7D7"
                       )
@@ -347,11 +356,210 @@ jobs:
                   return s
               }
 
-              const val HEADER = "время;сигнал;rsi;баллы_вверх;баллы_вниз;опора;сопротивление;нижняя_тень;верхняя_тень;линия;двойная;импульс;м5_тренд;м5_разворот;ход;итог"
+              const val HEADER = "время;сигнал;rsi;баллы_вверх;баллы_вниз;опора;сопротивление;нижняя_тень;верхняя_тень;линия;двойная;импульс;м5_тренд;м5_разворот;м5_цвет;перекрытие;ход;итог"
           }
           EOF_6
           mkdir -p app/src/main/java/app/signalscan
-          cat > app/src/main/java/app/signalscan/Analyzer.kt <<'EOF_7'
+          cat > app/src/main/java/app/signalscan/TfReader.kt <<'EOF_7'
+          package app.signalscan
+
+          import kotlin.math.abs
+          import kotlin.math.max
+          import kotlin.math.min
+
+          // Чтение подписи таймфрейма ("M1", "M5", "M15"...) рядом с последней свечой.
+          // px(x, y) возвращает цвет 0xRRGGBB. Шаблоны символов сняты с реального графика Pocket Option.
+          object TfReader {
+              const val GW = 8
+              const val GH = 12
+
+              class Glyph(val grid: FloatArray, val ar: Float, val w: Int, val h: Int)
+
+              private fun ink(rgb: Int): Boolean {
+                  val r = (rgb shr 16) and 255
+                  val g = (rgb shr 8) and 255
+                  val b = rgb and 255
+                  val mx = max(r, max(g, b))
+                  val mn = min(r, min(g, b))
+                  return mx >= 95 && (mx - mn) < 0.35f * mx
+              }
+
+              // символы в прямоугольнике: колонки, разделённые пустыми столбцами.
+              // mergeFirst: первая буква "M" иногда рвётся на две части - тогда склеиваем
+              fun glyphsIn(px: (Int, Int) -> Int, xa: Int, xb: Int, ya: Int, yb: Int, minH: Int, mergeFirst: Boolean = false): List<Glyph> {
+                  val w = xb - xa + 1
+                  val h = yb - ya + 1
+                  if (w <= 0 || h <= 0) return emptyList()
+                  val m = Array(h) { y -> BooleanArray(w) { x -> ink(px(xa + x, ya + y)) } }
+                  val raw = BooleanArray(w) { x -> (0 until h).any { m[it][x] } }
+                  // одиночная пустая колонка внутри символа не разрывает символ
+                  val col = BooleanArray(w) { x -> raw[x] || (x > 0 && x < w - 1 && raw[x - 1] && raw[x + 1]) }
+                  val spans = ArrayList<IntArray>()
+                  var x = 0
+                  while (x < w) {
+                      if (!col[x]) { x++; continue }
+                      var e = x
+                      while (e + 1 < w && col[e + 1]) e++
+                      spans.add(intArrayOf(x, e))
+                      x = e + 1
+                  }
+                  fun heightOf(sp: IntArray): Int {
+                      var top = -1
+                      var bot = -1
+                      for (y in 0 until h) {
+                          var any = false
+                          for (xx in sp[0]..sp[1]) if (m[y][xx]) { any = true; break }
+                          if (any) { if (top < 0) top = y; bot = y }
+                      }
+                      return if (top < 0) 0 else bot - top + 1
+                  }
+                  if (mergeFirst && spans.size >= 2) {
+                      val f = spans[0]
+                      val fh = heightOf(f)
+                      val fw = f[1] - f[0] + 1
+                      if (fh > 0 && fw.toFloat() / fh < 0.75f) {
+                          val nx = spans[1]
+                          if (nx[0] - f[1] <= 6) {
+                              spans[0] = intArrayOf(f[0], nx[1])
+                              spans.removeAt(1)
+                          }
+                      }
+                  }
+                  val out = ArrayList<Glyph>()
+                  for (sp in spans) {
+                      var top = -1
+                      var bot = -1
+                      for (y in 0 until h) {
+                          var any = false
+                          for (xx in sp[0]..sp[1]) if (m[y][xx]) { any = true; break }
+                          if (any) { if (top < 0) top = y; bot = y }
+                      }
+                      val gw = sp[1] - sp[0] + 1
+                      val gh = bot - top + 1
+                      if (top >= 0 && gh >= minH && gw >= 2) {
+                          val grid = FloatArray(GW * GH)
+                          for (gy in 0 until GH) {
+                              for (gx in 0 until GW) {
+                                  val y0 = top + gy * gh / GH
+                                  val y1 = max(y0 + 1, top + (gy + 1) * gh / GH)
+                                  val x0 = sp[0] + gx * gw / GW
+                                  val x1 = max(x0 + 1, sp[0] + (gx + 1) * gw / GW)
+                                  var cnt = 0
+                                  var tot = 0
+                                  for (yy in y0 until y1) for (xx in x0 until x1) { tot++; if (m[yy][xx]) cnt++ }
+                                  grid[gy * GW + gx] = if (tot == 0) 0f else cnt.toFloat() / tot
+                              }
+                          }
+                          out.add(Glyph(grid, gw.toFloat() / gh, gw, gh))
+                      }
+                  }
+                  return out
+              }
+
+              private val tpl = HashMap<Char, ArrayList<Glyph>>()
+
+              private val RAW = arrayOf(
+                  "0|0.64|000999000999999509900095090000099900000999000009990000099900000999000009090000090990000905995992",
+                  "0|0.64|000999900099999509900095090000099900000999000009990000099900000999000009990000090990000905995992",
+                  "0|0.64|009999900999009509900009990000099900000999000009990000099900000999000009099000090999009500559550",
+                  "0|0.64|009999900999099509900009990000099900000999000009990000099900000999000009099000090990009900599952",
+                  "0|0.64|009999900999099509900009990000099900000999000009990000099900000999000009099000090990009500599952",
+                  "1|0.36|000009990000999900999999999909990000099900000999000009990000099900000999000009990000099900000999",
+                  "1|0.38|000099990099999999990999000009990000099900000999000009990000099900000999000009990000099900000999",
+                  "2|0.64|099999900999999500000095000000090000000500000095000009900000990000099000009900000990000099999999",
+                  "3|0.64|099999950990009500000009000000050000009500599992000000090000000900000009000000090000009955599552",
+                  "5|0.64|099999990999999509900000099000000990000005555597000000090000000500000005000000090000009959999992",
+                  "5|0.69|099900950990000009900000099000000990000000000000000000000000000500000009000000090000000959955592",
+                  "7|0.64|999999990999999900000009000000050000009500000592000009900000990000009900000990000009900000990000",
+                  "7|0.64|999999990000000900000009000000950000009500000990000009900000990000009900000990000009900000990000",
+                  ":|0.18|999999999999999999999999999999990000000000000000000000000000000000000000000000009999999999999999",
+                  ":|0.20|999999999999999999999999000000000000000000000000000000000000000000000000000000009999999999999999",
+                  ":|0.18|999999999999999999999999000000000000000000000000000000000000000000000000999999999999999999990000",
+                  "M|1.00|990000599900009999500099995000599550055995920709955509099555090995550509950595099509900995099009",
+                  "M|1.08|990000999950009995500059955005599590055995500509955509059555050095550000950500009500000050000009",
+                  "M|1.00|990000599900005999000099995000999950005995900529955509099555090995550909955595099509950995079009"
+              )
+
+              init {
+                  for (r in RAW) {
+                      val p = r.split("|")
+                      val grid = FloatArray(GW * GH) { (p[2][it] - '0') / 9f }
+                      val ar = p[1].toFloat()
+                      addTemplate(p[0][0], Glyph(grid, ar, 0, 0))
+                  }
+              }
+
+
+              fun addTemplate(c: Char, g: Glyph) {
+                  tpl.getOrPut(c) { ArrayList() }.add(g)
+              }
+
+              private fun dist(a: Glyph, b: Glyph): Float {
+                  var s = 0f
+                  for (i in a.grid.indices) s += abs(a.grid[i] - b.grid[i])
+                  return s / a.grid.size + 0.5f * abs(a.ar - b.ar)
+              }
+
+              // (символ, расстояние) или null
+              fun classify(g: Glyph): Pair<Char, Float>? {
+                  var best: Char? = null
+                  var bd = 9f
+                  for ((c, list) in tpl) for (t in list) {
+                      val d = dist(g, t)
+                      if (d < bd) { bd = d; best = c }
+                  }
+                  return if (best == null) null else Pair(best, bd)
+              }
+
+              // Минуты таймфрейма (1, 2, 3, 5, 10, 15, 30) или 0, если подпись не найдена/не распознана
+              fun read(px: (Int, Int) -> Int, screenW: Int, screenH: Int, lastX: Int, priceY: Int): Int {
+                  val xa = min(screenW - 2, lastX + 40)
+                  val xb = min(min(screenW - 2, 985), lastX + 175)
+                  val ya = max(0, priceY - 36)
+                  val yb = min(screenH - 1, priceY - 2)
+                  if (xb - xa < 30 || yb - ya < 10) return 0
+                  // строки с «чернилами» -> ближайшая к линии цены текстовая строка сверху
+                  val rows = BooleanArray(yb - ya + 1)
+                  for (y in ya..yb) {
+                      var any = false
+                      for (x in xa..xb) if (ink(px(x, y))) { any = true; break }
+                      rows[y - ya] = any
+                  }
+                  var gb = -1
+                  var i = rows.size - 1
+                  while (i >= 0) {
+                      if (rows[i]) { gb = i; break }
+                      i--
+                  }
+                  if (gb < 0) return 0
+                  var gt = gb
+                  var gap = 0
+                  var j = gb
+                  while (j >= 0) {
+                      if (rows[j]) { gt = j; gap = 0 } else { gap++; if (gap > 1) break }
+                      j--
+                  }
+                  val top = ya + gt
+                  val bot = ya + gb
+                  val hgt = bot - top + 1
+                  if (hgt < 9 || hgt > 24) return 0
+                  val gl = glyphsIn(px, xa, xb, top, bot, 6, true)
+                  if (gl.size < 2 || gl.size > 4) return 0
+                  val cls = gl.map { classify(it) }
+                  if (cls.any { it == null || it.second > 0.30f }) return 0
+                  if (cls[0]!!.first != 'M') return 0
+                  var v = 0
+                  for (k in 1 until cls.size) {
+                      val ch = cls[k]!!.first
+                      if (ch !in '0'..'9') return 0
+                      v = v * 10 + (ch - '0')
+                  }
+                  return if (v in 1..60) v else 0
+              }
+          }
+          EOF_7
+          mkdir -p app/src/main/java/app/signalscan
+          cat > app/src/main/java/app/signalscan/Analyzer.kt <<'EOF_8'
           package app.signalscan
 
           import kotlin.math.abs
@@ -371,7 +579,7 @@ jobs:
                   if (x2 == x1) y1.toDouble() else y1 + (y2 - y1).toDouble() * (x - x1) / (x2 - x1)
           }
 
-          class M5(val trend: Int, val risk: Int, val buckets: Int)
+          class M5(val trend: Int, val risk: Int, val buckets: Int, val color: Int = 0)
 
           private class B5(val id: Long, val open: Int, var close: Int, var hi: Int, var lo: Int, var cnt: Int)
 
@@ -606,7 +814,11 @@ jobs:
                       }
                   }
                   if (bs.isNotEmpty() && bs[0].cnt < 5) bs.removeAt(0)
-                  if (bs.size < 5) return M5(0, 0, bs.size)
+                  return m5Core(bs, h)
+              }
+
+              private fun m5Core(bs: List<B5>, h: Int): M5 {
+                  if (bs.size < 5) return M5(0, 0, bs.size, 0)
                   val closes = bs.map { (h - it.close).toDouble() }
                   val e3 = ema(closes, 3)
                   val e6 = ema(closes, 6)
@@ -643,14 +855,37 @@ jobs:
                       if (abs(pf.close - pf.open) <= 0.25f * (pf.lo - pf.hi + 1)) risk += 10
                       risk = min(95, risk)
                   }
-                  return M5(trend, risk, bs.size)
+                  val fb = bs[bs.size - 1]
+                  val color = if (abs(fb.close - fb.open) <= 1) 0 else if (fb.close < fb.open) 1 else -1
+                  return M5(trend, risk, bs.size, color)
+              }
+
+              // график открыт на другом таймфрейме: каждая свеча - целая свеча этого таймфрейма
+              fun direct(list: List<Cd>, h: Int): M5 {
+                  val bs = ArrayList<B5>()
+                  for ((i, c) in list.withIndex()) bs.add(B5(i.toLong(), c.openY, c.closeY, c.hi, c.lo, 5))
+                  return m5Core(bs, h)
+              }
+
+              private fun same(a: Cd, b: Cd) = a.up == b.up && abs(a.hi - b.hi) <= 4 && abs(a.lo - b.lo) <= 4 &&
+                  abs(a.bt - b.bt) <= 4 && abs(a.bb - b.bb) <= 4
+
+              // график заменён целиком (другая пара или таймфрейм): ни при каком сдвиге свечи не совпадают
+              fun chartReplaced(prev: List<Cd>, cur: List<Cd>): Boolean {
+                  if (prev.size < 10 || cur.size < 10) return false
+                  var m0 = 0
+                  var m1 = 0
+                  for (k in 1..7) {
+                      val p = prev[prev.size - 1 - k]
+                      if (same(p, cur[cur.size - 1 - k])) m0++
+                      if (same(p, cur[cur.size - 2 - k])) m1++
+                  }
+                  return m0 <= 1 && m1 <= 1
               }
 
               // новая свеча появилась: прошлые свечи справа сместились на одну позицию (график едет или дописывается)
               fun shiftEvent(prev: List<Cd>, cur: List<Cd>): Boolean {
                   if (prev.size < 10 || cur.size < 10) return false
-                  fun same(a: Cd, b: Cd) = a.up == b.up && abs(a.hi - b.hi) <= 4 && abs(a.lo - b.lo) <= 4 &&
-                      abs(a.bt - b.bt) <= 4 && abs(a.bb - b.bb) <= 4
                   var m1 = 0
                   var m0 = 0
                   for (k in 1..7) {
@@ -672,14 +907,20 @@ jobs:
                   return best.sorted()[best.size / 2]
               }
 
-              fun analyze(cm: ByteArray, w: Int, h: Int, thr: Int, minute: Long): Result {
+              fun candlesOf(cm: ByteArray, w: Int, h: Int): List<Cd> {
                   var found = detect(cm, w, h, 5)
                   if (found.size < 8) found = detect(cm, w, h, 3)
-                  val list: List<Cd> = if (found.size > 70) found.subList(found.size - 70, found.size) else found
+                  return if (found.size > 70) found.subList(found.size - 70, found.size) else found
+              }
+
+              fun analyze(cm: ByteArray, w: Int, h: Int, thr: Int, minute: Long, m5Override: M5? = null): Result =
+                  analyzeList(candlesOf(cm, w, h), h, thr, minute, m5Override)
+
+              fun analyzeList(list: List<Cd>, h: Int, thr: Int, minute: Long, m5Override: M5?): Result {
                   val n = list.size
                   if (n < 8) {
                       return Result(false, "свечей " + n + " (нужно 8+): нажмите ▢ и выделите график", n, "WAIT", 0, 0, "", "",
-                          list, emptyList(), emptyList(), emptyList(), M5(0, 0, 0))
+                          list, emptyList(), emptyList(), emptyList(), M5(0, 0, 0, 0))
                   }
                   val last = list[n - 1]
                   val prev = list[n - 2]
@@ -816,8 +1057,9 @@ jobs:
                       call = max(0, call - 1)
                       put = max(0, put - 1)
                   }
-                  val m5r = m5(list, minute, h)
+                  val m5r = m5Override ?: m5(list, minute, h)
                   if (m5r.trend > 0) call += 1 else if (m5r.trend < 0) put += 1
+                  if (m5r.color > 0) call += 1 else if (m5r.color < 0) put += 1
                   if (m5r.risk >= 60 && m5r.trend > 0) { put += 2; call = max(0, call - 1) }
                   if (m5r.risk >= 60 && m5r.trend < 0) { call += 2; put = max(0, put - 1) }
                   val raw = if (call >= thr && call >= put + 2) "CALL" else if (put >= thr && put >= call + 2) "PUT" else "WAIT"
@@ -835,7 +1077,7 @@ jobs:
                   if (channel) sb.append(" · канал")
                   sb.append(" · св.").append(n)
                   val feat = r.roundToInt().toString() + ";" + call + ";" + put + ";" + supCnt + ";" + resCnt + ";" +
-                      wickBull + ";" + wickBear + ";" + lineEv + ";" + dbl + ";" + (if (momUp || momDn) 1 else 0) + ";" + m5r.trend + ";" + m5r.risk
+                      wickBull + ";" + wickBear + ";" + lineEv + ";" + dbl + ";" + (if (momUp || momDn) 1 else 0) + ";" + m5r.trend + ";" + m5r.risk + ";" + m5r.color
 
                   // уровни для показа: самые сильные и ближайшие к цене
                   val show = levels.filter { it[1] >= 2 }.sortedBy { abs(it[0] - last.closeY) }.take(5).toMutableList()
@@ -848,9 +1090,9 @@ jobs:
                   return Result(true, "", n, raw, call, put, sb.toString(), feat, list, show, lines, sw, m5r)
               }
           }
-          EOF_7
+          EOF_8
           mkdir -p app/src/main/java/app/signalscan
-          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_8'
+          cat > app/src/main/java/app/signalscan/CaptureService.kt <<'EOF_9'
           package app.signalscan
 
           import android.app.Notification
@@ -898,7 +1140,10 @@ jobs:
               var mark: Mark? = null
           }
 
+          class Ctx5(val bucket: Long, val m5: M5)
+
           class Mark(
+              val cover: Int,
               val sig: String, val yRoi: Int, val iw: Int, val ih: Int,
               val x0: Int, val y0: Int, val w: Int, val endMs: Long
           ) {
@@ -1011,7 +1256,7 @@ jobs:
                           }
                           path.close()
                           c.drawPath(path, fillPaint)
-                          val label = if (!done) (if (m.sig == "CALL") "ВХОД ▲" else "ВХОД ▼") else when (m.result) {
+                          val label = if (!done) ((if (m.sig == "CALL") "ВХОД ▲" else "ВХОД ▼") + (if (m.cover > 0) " · П" + m.cover else "")) else when (m.result) {
                               "W" -> "✓ плюс"
                               "L" -> "✗ минус"
                               else -> "= ничья"
@@ -1091,6 +1336,17 @@ jobs:
               @Volatile private var ties = 0
               @Volatile private var lastResult = ""
               private var m5Text: TextView? = null
+              @Volatile private var curTf = 0
+              private var tfCand = -1
+              private var tfCandCnt = 0
+              @Volatile private var viewTf = 1
+              @Volatile private var viewInfo = ""
+              @Volatile private var ctx5: Ctx5? = null
+              @Volatile private var m5Color = 0
+              @Volatile private var m5Src = "по M1"
+              @Volatile private var seriesLosses = 0
+              @Volatile private var stopState = false
+              private var replCand: List<Cd>? = null
               @Volatile private var m5Trend = 0
               @Volatile private var m5Risk = 0
               @Volatile private var m5Cnt = 0
@@ -1228,7 +1484,7 @@ jobs:
                   m5v.textSize = 11f
                   m5v.setTextColor(Color.parseColor("#E6F0F9"))
                   m5v.gravity = Gravity.CENTER
-                  m5v.maxLines = 1
+                  m5v.maxLines = 2
                   m5v.ellipsize = android.text.TextUtils.TruncateAt.END
                   val sx = TextView(this)
                   sx.text = ""
@@ -1261,6 +1517,7 @@ jobs:
                   val bar = LinearLayout(this)
                   bar.orientation = LinearLayout.HORIZONTAL
                   bar.addView(chip("▢", d) { startSelect() })
+                  bar.addView(chip("⟲", d) { resetSeries() })
                   bar.addView(chip("■", d) { stopSelf() })
                   val tlp = WindowManager.LayoutParams(
                       WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
@@ -1269,7 +1526,7 @@ jobs:
                   )
                   tlp.gravity = Gravity.TOP or Gravity.END
                   tlp.x = (6 * d).toInt()
-                  tlp.y = (98 * d).toInt()
+                  tlp.y = (104 * d).toInt()
                   tools = bar
                   wm!!.addView(bar, tlp)
               }
@@ -1314,6 +1571,37 @@ jobs:
                   }
               }
 
+              private fun resetSeries() {
+                  seriesLosses = 0
+                  stopState = false
+                  pending = null
+                  lockedMinute = -1L
+                  ui.post {
+                      frame?.marks?.clear()
+                      frame?.invalidate()
+                      render()
+                  }
+              }
+
+              // график открыт не на M1: только анализ свечи и тренда, сигналов нет
+              private fun contextMode(found: List<Cd>, tf: Int, h: Int) {
+                  prevList = null
+                  replCand = null
+                  val f = frame
+                  ui.post { f?.ov = null; f?.invalidate() }
+                  if (found.size < 8) {
+                      problem("M" + tf + ": свечей " + found.size + " (нужно 8+): нажмите ▢ и выделите график")
+                      return
+                  }
+                  val d = Analyzer.direct(found, h)
+                  if (tf == 5) ctx5 = Ctx5(brokerNow() / 300000L, d)
+                  val colorTxt = if (d.color > 0) "зелёная ▲" else if (d.color < 0) "красная ▼" else "доджи"
+                  val trendTxt = if (d.trend > 0) "тренд вверх" else if (d.trend < 0) "тренд вниз" else "флет"
+                  viewInfo = "свеча M" + tf + " " + colorTxt + " · " + trendTxt + (if (d.trend != 0) " · разворот " + d.risk + "%" else "")
+                  problem = null
+                  ui.post { render() }
+              }
+
               private fun offsetMs(): Long {
                   val trim = prefs.getInt("sync", 0) * 1000L
                   val a = autoOff
@@ -1344,9 +1632,17 @@ jobs:
                   val title: String
                   val line: String
                   val p = problem
+                  val vt = viewTf
+                  val cov = prefs.getInt("cov", 2)
                   if (p != null) {
                       title = "● ЖДИ"
                       line = p
+                  } else if (vt != 1) {
+                      title = "● M" + vt + " · анализ"
+                      line = viewInfo
+                  } else if (stopState) {
+                      title = "■ СТОП"
+                      line = (cov + 1).toString() + " минуса подряд · смени пару · кнопка ⟲ сбросит"
                   } else if (left <= lockSec) {
                       if (lockedMinute == minute) {
                           sig = lockedSig
@@ -1365,14 +1661,19 @@ jobs:
                   val total = wins + losses
                   val rate = if (total > 0) " (" + (100 * wins / total) + "%)" else ""
                   val syncTxt = if (!prefs.getBoolean("autosync", true)) "ручн." else if (autoOff != null) "авто" else "калибровка"
-                  statText?.text = (if (lastResult.isNotEmpty()) lastResult + " · " else "") + "✓" + wins + " ✗" + losses + rate + " · таймер: " + syncTxt
+                  statText?.text = (if (lastResult.isNotEmpty()) lastResult + " · " else "") + "✓" + wins + " ✗" + losses + rate +
+                      (if (seriesLosses > 0) " · подряд −" + seriesLosses else "") + " · таймер: " + syncTxt
                   val cnt = m5Cnt
                   val tr = m5Trend
                   val m5left = 300 - ((now % 300000L) / 1000L).toInt()
-                  val m5line = if (problem != null) "" else if (cnt < 5) "M5: набираю данные (" + cnt + "/5)" else
-                      "M5 " + (if (tr > 0) "▲ вверх" else if (tr < 0) "▼ вниз" else "→ флет") +
+                  val tfLeft = if (vt > 1) (vt * 60 - ((now / 1000) % (vt * 60)).toInt()) else 0
+                  val colTxt = if (m5Color > 0) "зелёная ▲" else if (m5Color < 0) "красная ▼" else "доджи"
+                  val m5line = if (p != null) "" else if (vt != 1) {
+                      "сигналы только на M1 · до закрытия M" + vt + " " + (tfLeft / 60) + ":" + (if (tfLeft % 60 < 10) "0" else "") + (tfLeft % 60)
+                  } else if (cnt < 5) "M5: набираю данные (" + cnt + "/5)" else
+                      "M5 " + colTxt + " · " + (if (tr > 0) "тренд ▲" else if (tr < 0) "тренд ▼" else "флет") +
                           (if (tr != 0) " · разворот " + m5Risk + "%" else "") +
-                          " · " + (m5left / 60) + ":" + (if (m5left % 60 < 10) "0" else "") + (m5left % 60)
+                          " · " + (m5left / 60) + ":" + (if (m5left % 60 < 10) "0" else "") + (m5left % 60) + " · " + m5Src
                   m5Text?.text = m5line
                   val color = when (sig) {
                       "CALL" -> "#EE1E88E5"
@@ -1419,8 +1720,13 @@ jobs:
                   val dir = if (abs(diff) < 2) "F" else if (diff > 0) "U" else "D"
                   val res = if (t.sig == "WAIT") "-" else if (dir == "F") "T" else if ((t.sig == "CALL") == (dir == "U")) "W" else "L"
                   when (res) {
-                      "W" -> { wins++; lastResult = "✓ плюс" }
-                      "L" -> { losses++; lastResult = "✗ минус" }
+                      "W" -> { wins++; lastResult = "✓ плюс"; seriesLosses = 0 }
+                      "L" -> {
+                          losses++
+                          lastResult = "✗ минус"
+                          seriesLosses++
+                          if (seriesLosses > prefs.getInt("cov", 2)) stopState = true
+                      }
                       "T" -> { ties++; lastResult = "= ничья" }
                   }
                   val mk = t.mark
@@ -1474,7 +1780,47 @@ jobs:
                       }
                   }
                   val nowDev = System.currentTimeMillis()
-                  val res = Analyzer.analyze(cm, w, h, prefs.getInt("thr", 5), (nowDev + offsetMs()) / 60000)
+                  val found = Analyzer.candlesOf(cm, w, h)
+
+                  // 0) таймфрейм графика: читаем подпись "M1"/"M5"... рядом с последней свечой
+                  var tf = 1
+                  if (prefs.getBoolean("autotf", true)) {
+                      var reading = 0
+                      if (found.isNotEmpty()) {
+                          val lc = found[found.size - 1]
+                          val px = { xx: Int, yy: Int ->
+                              val i = yy * stride + xx * 4
+                              (ch(i) shl 16) or (ch(i + 1) shl 8) or ch(i + 2)
+                          }
+                          reading = TfReader.read(px, iw, ih, x0 + lc.x, y0 + lc.closeY)
+                      }
+                      if (reading == tfCand) tfCandCnt++ else { tfCand = reading; tfCandCnt = 1 }
+                      if (reading != 0 && tfCandCnt >= 2) curTf = reading
+                      else if (reading == 0 && tfCandCnt >= 4) curTf = 0
+                      tf = curTf
+                  } else {
+                      curTf = 1
+                  }
+                  viewTf = tf
+                  if (tf == 0) {
+                      prevList = null
+                      replCand = null
+                      val f0 = frame
+                      ui.post { f0?.ov = null; f0?.invalidate() }
+                      problem("таймфрейм не распознан: сигналов нет (авто-определение можно выключить в приложении)")
+                      return
+                  }
+                  if (tf != 1) {
+                      contextMode(found, tf, h)
+                      return
+                  }
+
+                  // M1: при свежем M5-контексте с графика используем его
+                  val b5 = brokerNow() / 300000L
+                  val c5 = ctx5
+                  val ov5 = if (c5 != null && c5.bucket == b5) c5.m5 else null
+                  m5Src = if (ov5 != null) "график" else "по M1"
+                  val res = Analyzer.analyzeList(found, h, prefs.getInt("thr", 5), brokerNow() / 60000, ov5)
                   if (!res.ok) {
                       val f = frame
                       ui.post { f?.ov = null; f?.invalidate() }
@@ -1485,12 +1831,28 @@ jobs:
                   m5Trend = res.m5.trend
                   m5Risk = res.m5.risk
                   m5Cnt = res.m5.buckets
-                  val pl = prevList
-                  if (pl != null && Analyzer.shiftEvent(pl, res.candles)) onCandleEvent(nowDev)
-                  prevList = res.candles
+                  m5Color = res.m5.color
                   val list = res.candles
-                  val raw = res.sig
-                  val info = res.info
+
+                  // смена свечи = граница минуты; полная замена графика = другая пара
+                  val pl = prevList
+                  if (pl != null) {
+                      val rc = replCand
+                      if (Analyzer.shiftEvent(pl, list)) {
+                          onCandleEvent(nowDev)
+                          replCand = null
+                      } else if (rc != null) {
+                          if (Analyzer.chartReplaced(rc, list)) resetSeries()
+                          replCand = null
+                      } else if (Analyzer.chartReplaced(pl, list)) {
+                          replCand = pl
+                      }
+                  }
+                  prevList = list
+
+                  val cov = prefs.getInt("cov", 2)
+                  val raw = if (stopState) "WAIT" else res.sig
+                  val info = if (stopState) "СТОП: " + (cov + 1) + " минуса подряд, смени пару" else res.info
                   val feat = res.feat
 
                   val now = brokerNow()
@@ -1515,13 +1877,14 @@ jobs:
 
                   // 3) фиксация сигнала за lockSec секунд до конца свечи
                   if (sec >= lockFrom && (lockedMinute != minute || (lockedSig == "WAIT" && raw != "WAIT"))) {
+                      val coverNow = if (raw != "WAIT") seriesLosses else 0
                       lockedMinute = minute
                       lockedSig = raw
-                      lockedInfo = info
-                      val tr = Trade(minute, raw, feat)
+                      lockedInfo = (if (coverNow > 0) "ПЕРЕКРЫТИЕ " + coverNow + "/" + cov + " · " else "") + info
+                      val tr = Trade(minute, raw, feat + ";" + seriesLosses)
                       pending = tr
                       if (raw != "WAIT") {
-                          val mk = Mark(raw, list[list.size - 1].closeY, iw, ih, x0, y0, w, System.currentTimeMillis() + 60000)
+                          val mk = Mark(coverNow, raw, list[list.size - 1].closeY, iw, ih, x0, y0, w, System.currentTimeMillis() + 60000)
                           tr.mark = mk
                           ui.post {
                               frame?.marks?.add(mk)
@@ -1555,14 +1918,9 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_8
+          EOF_9
       - name: Build APK
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk SignalScan.apk
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-${{ github.run_number }}
-          name: Signal Scan ${{ github.run_number }}
-          files: SignalScan.apk
+      - name: Publish r
